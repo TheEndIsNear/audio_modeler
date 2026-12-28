@@ -87,19 +87,16 @@ defmodule AudioModeler.IR.Profile do
 
   @doc "Downsamples a 1-D tensor into `[%{t: ms, v: value}]` points for charts."
   @spec downsample(Nx.Tensor.t(), pos_integer(), keyword()) :: [map()]
-  def downsample(tensor, sample_rate, opts \\ []) do
+  def downsample(tensor, sample_rate, _opts \\ []) do
     frames = Nx.size(tensor)
     step = max(div(frames, @display_points), 1)
-    values = Nx.to_flat_list(tensor)
-    absolute? = Keyword.get(opts, :absolute, false)
+
+    # Stride in Nx first so we only transfer the reduced series out of the backend.
+    values = tensor[0..-1//step] |> Nx.to_flat_list()
 
     values
-    |> Enum.take_every(step)
     |> Enum.with_index()
-    |> Enum.map(fn {v, i} ->
-      value = if absolute?, do: v, else: v
-      %{t: i * step / sample_rate * 1000.0, v: value}
-    end)
+    |> Enum.map(fn {v, i} -> %{t: i * step / sample_rate * 1000.0, v: v} end)
   end
 
   # Produce short human-readable notes about the room's character.

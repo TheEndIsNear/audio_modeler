@@ -11,6 +11,8 @@ defmodule AudioModeler.IR.Decay do
   standard dB windows and extrapolating the slope to a 60 dB decay.
   """
 
+  import Nx.Defn
+
   alias AudioModeler.IR.Loader
 
   @doc """
@@ -62,33 +64,79 @@ defmodule AudioModeler.IR.Decay do
   """
   @spec fit(Nx.Tensor.t(), pos_integer(), number(), number()) :: map()
   def fit(edc_db, sample_rate, upper_db, lower_db) do
-    edc = Nx.to_flat_list(edc_db)
-    n = length(edc)
+    n = Nx.size(edc_db)
+    stats = masked_regression(edc_db, upper_db, lower_db)
 
-    points =
-      edc
-      |> Enum.with_index()
-      |> Enum.filter(fn {db, _i} -> db <= upper_db and db >= lower_db end)
+    count = Nx.to_number(stats.count)
 
-    case points do
-      [] ->
-        %{seconds: nil, r2: 0.0, reliable?: false, span_db: upper_db - lower_db}
+    if count < 2 do
+      %{
+        seconds: nil,
+        r2: 0.0,
+        reliable?: false,
+        slope_db_per_s: nil,
+        span_db: upper_db - lower_db
+      }
+    else
+      slope = Nx.to_number(stats.slope)
+      intercept = Nx.to_number(stats.intercept)
+      r2 = Nx.to_number(stats.r2)
+      min_db = Nx.to_number(stats.min_db)
 
-      _ ->
-        {slope, intercept, r2} = least_squares(points)
-        decay_time = decay_seconds(slope, sample_rate)
-        min_db = edc |> List.last()
-        reliable? = r2 >= 0.95 and min_db <= lower_db - 5.0 and n > 0
+      decay_time = decay_seconds(slope, sample_rate)
+      reliable? = r2 >= 0.95 and min_db <= lower_db - 5.0 and n > 0
 
-        %{
-          seconds: decay_time,
-          r2: r2,
-          reliable?: reliable?,
-          slope_db_per_s: slope && slope * sample_rate,
-          intercept: intercept,
-          span_db: upper_db - lower_db
-        }
+      %{
+        seconds: decay_time,
+        r2: r2,
+        reliable?: reliable?,
+        slope_db_per_s: slope * sample_rate,
+        intercept: intercept,
+        span_db: upper_db - lower_db
+      }
     end
+  end
+
+  # Weighted least-squares over the samples whose EDC falls in [lower, upper],
+  # computed entirely with Nx so it runs on the configured (native) backend.
+  defp masked_regression(edc_db, upper_db, lower_db) do
+    {count, slope, intercept, r2, min_db} =
+      regression_stats(edc_db, Nx.tensor(upper_db, type: :f32), Nx.tensor(lower_db, type: :f32))
+
+    %{count: count, slope: slope, intercept: intercept, r2: r2, min_db: min_db}
+  end
+
+  # Fused regression kernel: compiles to a single native call per EDC shape.
+  defnp regression_stats(edc_db, upper, lower) do
+    n = Nx.size(edc_db)
+    x = Nx.iota({n}, type: :f32)
+
+    mask =
+      Nx.logical_and(edc_db <= upper, edc_db >= lower)
+      |> Nx.as_type(:f32)
+
+    count = Nx.sum(mask)
+    safe = Nx.max(count, 1.0)
+
+    sum_x = Nx.sum(mask * x)
+    sum_y = Nx.sum(mask * edc_db)
+    sum_xy = Nx.sum(mask * x * edc_db)
+    sum_xx = Nx.sum(mask * x * x)
+
+    denom = count * sum_xx - sum_x ** 2
+    denom = Nx.select(denom == 0.0, 1.0e-12, denom)
+
+    slope = (count * sum_xy - sum_x * sum_y) / denom
+    intercept = (sum_y - slope * sum_x) / safe
+
+    mean_y = sum_y / safe
+    pred = slope * x + intercept
+    ss_res = Nx.sum(mask * (edc_db - pred) ** 2)
+    ss_tot = Nx.sum(mask * (edc_db - mean_y) ** 2)
+    ss_tot = Nx.select(ss_tot == 0.0, 1.0e-12, ss_tot)
+    r2 = 1.0 - ss_res / ss_tot
+
+    {count, slope, intercept, r2, Nx.reduce_min(edc_db)}
   end
 
   @doc """
@@ -122,44 +170,5 @@ defmodule AudioModeler.IR.Decay do
     # slope is dB per sample (negative). Time for 60 dB decay in seconds.
     samples_for_60 = -60.0 / slope
     samples_for_60 / sample_rate
-  end
-
-  # Ordinary least squares over {y, x} point tuples. Returns {slope, intercept, r2}.
-  defp least_squares(points) do
-    n = length(points)
-    xs = Enum.map(points, fn {_y, x} -> x * 1.0 end)
-    ys = Enum.map(points, fn {y, _x} -> y end)
-
-    mean_x = Enum.sum(xs) / n
-    mean_y = Enum.sum(ys) / n
-
-    {sxy, sxx} =
-      points
-      |> Enum.reduce({0.0, 0.0}, fn {y, x}, {sxy, sxx} ->
-        dx = x - mean_x
-        {sxy + dx * (y - mean_y), sxx + dx * dx}
-      end)
-
-    cond do
-      sxx == 0.0 ->
-        {nil, mean_y, 0.0}
-
-      true ->
-        slope = sxy / sxx
-        intercept = mean_y - slope * mean_x
-
-        ss_tot = ys |> Enum.map(fn y -> (y - mean_y) * (y - mean_y) end) |> Enum.sum()
-
-        ss_res =
-          points
-          |> Enum.map(fn {y, x} ->
-            pred = slope * x + intercept
-            (y - pred) * (y - pred)
-          end)
-          |> Enum.sum()
-
-        r2 = if ss_tot == 0.0, do: 0.0, else: 1.0 - ss_res / ss_tot
-        {slope, intercept, r2}
-    end
   end
 end

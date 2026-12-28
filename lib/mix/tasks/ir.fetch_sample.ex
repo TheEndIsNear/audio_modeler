@@ -2,8 +2,13 @@ defmodule Mix.Tasks.Ir.FetchSample do
   @shortdoc "Downloads sample room impulse responses into priv/data/ir"
 
   @moduledoc """
-  Downloads a small set of public, Creative-Commons room impulse responses
-  from the MIT environmental IR dataset into `priv/data/ir`.
+  Downloads a set of public, Creative-Commons room impulse responses into
+  `priv/data/ir`:
+
+    * short environmental IRs from the MIT dataset (quick, 16 kHz), and
+    * long, high-SNR rooms from OpenAIR (University of York, CC-BY) — a 15 s
+      stereo mausoleum and a B-format concert hall — which give the high
+      dynamic range needed for confident reverberation fits.
 
       $ mix ir.fetch_sample
 
@@ -12,14 +17,20 @@ defmodule Mix.Tasks.Ir.FetchSample do
 
   use Mix.Task
 
-  @base "https://huggingface.co/datasets/davidscripka/MIT_environmental_impulse_responses/resolve/main/16khz"
+  @mit_base "https://huggingface.co/datasets/davidscripka/MIT_environmental_impulse_responses/resolve/main/16khz"
+  @openair_base "https://webfiles.york.ac.uk/OPENAIR/IRs"
 
+  # {url, destination filename}
   @samples [
-    "h019_MITCampus_Atrium_1txts.wav",
-    "h047_Hallway_MIT_4txts.wav",
-    "h007_Bathroom_Small_41txts.wav",
-    "h005_Office_Small_44txts.wav",
-    "h026_Gym_8txts.wav"
+    {"#{@mit_base}/h019_MITCampus_Atrium_1txts.wav", "h019_MITCampus_Atrium_1txts.wav"},
+    {"#{@mit_base}/h047_Hallway_MIT_4txts.wav", "h047_Hallway_MIT_4txts.wav"},
+    {"#{@mit_base}/h007_Bathroom_Small_41txts.wav", "h007_Bathroom_Small_41txts.wav"},
+    {"#{@mit_base}/h005_Office_Small_44txts.wav", "h005_Office_Small_44txts.wav"},
+    {"#{@mit_base}/h026_Gym_8txts.wav", "h026_Gym_8txts.wav"},
+    {"#{@openair_base}/hamilton-mausoleum/stereo/hm2_000_ortf_48k.wav",
+     "hamilton_mausoleum_stereo.wav"},
+    {"#{@openair_base}/jack-lyons-concert-hall-university-york/b-format/rir_jack_lyons_lp2_96k.wav",
+     "jack_lyons_concert_hall_bformat.wav"}
   ]
 
   @impl Mix.Task
@@ -32,31 +43,30 @@ defmodule Mix.Tasks.Ir.FetchSample do
     dir = Path.join(File.cwd!(), "priv/data/ir")
     File.mkdir_p!(dir)
 
-    Enum.each(@samples, fn file -> fetch(file, dir, force?) end)
+    Enum.each(@samples, fn {url, name} -> fetch(url, name, dir, force?) end)
 
     Mix.shell().info("Done. IR files are in #{dir}")
   end
 
-  defp fetch(file, dir, force?) do
-    dest = Path.join(dir, file)
+  defp fetch(url, name, dir, force?) do
+    dest = Path.join(dir, name)
 
     cond do
       File.exists?(dest) and not force? ->
-        Mix.shell().info("• skip  #{file} (already present)")
+        Mix.shell().info("• skip  #{name} (already present)")
 
       true ->
-        url = "#{@base}/#{file}"
-        Mix.shell().info("↓ fetch #{file}")
+        Mix.shell().info("↓ fetch #{name}")
 
         case Req.get(url) do
           {:ok, %{status: 200, body: body}} ->
             File.write!(dest, body)
 
           {:ok, %{status: status}} ->
-            Mix.shell().error("  failed #{file}: HTTP #{status}")
+            Mix.shell().error("  failed #{name}: HTTP #{status}")
 
           {:error, reason} ->
-            Mix.shell().error("  failed #{file}: #{inspect(reason)}")
+            Mix.shell().error("  failed #{name}: #{inspect(reason)}")
         end
     end
   end

@@ -99,7 +99,14 @@ defmodule AudioModelerWeb.IRComponents do
     |> Path.rootname()
     |> String.replace(~r/^h\d+_/, "")
     |> String.replace(~r/_\d+txts$/, "")
+    |> String.replace(~r/_(stereo|bformat|mono)$/, "")
     |> String.replace("_", " ")
+    |> String.split()
+    |> Enum.map_join(" ", &capitalize_word/1)
+  end
+
+  defp capitalize_word(word) do
+    if word == String.upcase(word), do: word, else: String.capitalize(word)
   end
 
   @glossary %{
@@ -209,12 +216,12 @@ defmodule AudioModelerWeb.IRComponents do
           :if={@reliable == false}
           class="group/conf relative inline-flex shrink-0"
         >
-          <span class="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-warning/20 text-warning cursor-help">
-            low confidence
+          <span class="inline-flex items-center gap-1 whitespace-nowrap text-[10px] px-1.5 py-0.5 rounded bg-warning/20 text-warning cursor-help">
+            <span class="size-1.5 rounded-full bg-warning"></span> low
           </span>
           <span
             role="tooltip"
-            class="pointer-events-none absolute right-0 top-6 z-20 w-64 rounded-lg border border-base-300 bg-base-100 p-3 text-left opacity-0 shadow-xl transition-opacity duration-150 group-hover/conf:opacity-100"
+            class="pointer-events-none absolute right-0 bottom-6 z-30 w-64 rounded-lg border border-base-300 bg-base-100 p-3 text-left opacity-0 shadow-xl transition-opacity duration-150 group-hover/conf:opacity-100"
           >
             <span class="block text-xs font-semibold mb-1">Low-confidence estimate</span>
             <span class="block text-xs opacity-80 leading-relaxed">

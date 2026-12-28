@@ -69,6 +69,8 @@ defmodule AudioModeler.MixProject do
       {:gettext, "~> 1.0"},
       {:jason, "~> 1.2"},
       {:nx, "~> 0.9"},
+      {:exla, "~> 0.9"},
+      {:fine, "~> 0.1.0", override: true},
       {:axon, "~> 0.7"},
       {:dns_cluster, "~> 0.2.0"},
       {:bandit, "~> 1.5"}

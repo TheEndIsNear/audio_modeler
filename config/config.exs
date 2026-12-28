@@ -10,6 +10,11 @@ import Config
 config :audio_modeler,
   generators: [timestamp_type: :utc_datetime]
 
+# Use EXLA (native XLA) as the default Nx backend so FFTs and other tensor math
+# run as compiled native code instead of pure-Elixir, which keeps analysis of
+# long, high-sample-rate impulse responses fast.
+config :nx, default_backend: EXLA.Backend
+
 # Configure the endpoint
 config :audio_modeler, AudioModelerWeb.Endpoint,
   url: [host: "localhost"],

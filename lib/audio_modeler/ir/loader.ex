@@ -50,10 +50,14 @@ defmodule AudioModeler.IR.Loader do
   @doc """
   Collapses a multi-channel IR to a single mono tensor of shape `{frames}`.
 
-  Channels are averaged, which is appropriate for omnidirectional IR analysis.
+  For 1–2 channel files the channels are averaged. Four-channel files are
+  treated as Ambisonic B-format (W, X, Y, Z) and the omnidirectional **W**
+  channel is used, which is the correct signal for reverberation and clarity
+  analysis (averaging the bipolar X/Y/Z components would corrupt the result).
   """
   @spec mono(t()) :: Nx.Tensor.t()
   def mono(%__MODULE__{samples: samples, channels: 1}), do: Nx.squeeze(samples, axes: [0])
+  def mono(%__MODULE__{samples: samples, channels: 4}), do: samples[0]
   def mono(%__MODULE__{samples: samples}), do: Nx.mean(samples, axes: [0])
 
   defp parse(<<"RIFF", _size::little-32, "WAVE", rest::binary>>) do

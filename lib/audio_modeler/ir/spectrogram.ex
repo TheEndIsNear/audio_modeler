@@ -4,12 +4,19 @@ defmodule AudioModeler.IR.Spectrogram do
 
   Produces a compact magnitude matrix (dB, normalized to the peak) suitable for
   rendering as a heatmap: how energy at each frequency decays over time.
+
+  All frames are gathered and transformed in a single batched pass on the native
+  backend, and the dB conversion happens in Nx, so only the small display-sized
+  matrix is transferred back to Elixir.
   """
+
+  import Nx.Defn
 
   @frame 256
   @hop 128
   @max_frames 140
-  @freq_bins 64
+  @freq_rows 64
+  @hann_step 2.0 * :math.pi() / (@frame - 1)
 
   @doc """
   Computes a spectrogram heatmap for a mono IR tensor.
@@ -25,59 +32,30 @@ defmodule AudioModeler.IR.Spectrogram do
   @spec compute(Nx.Tensor.t(), pos_integer()) :: map()
   def compute(h, sample_rate) do
     n = Nx.size(h)
-    window = hann(@frame)
 
     starts =
       0
       |> Stream.iterate(&(&1 + @hop))
       |> Enum.take_while(&(&1 + @frame <= n))
+      |> thin(@max_frames)
 
-    starts = thin(starts, @max_frames)
+    # Index matrix {frames, @frame} of absolute sample positions for one gather.
+    index =
+      starts
+      |> Enum.map(fn s -> Enum.to_list(s..(s + @frame - 1)) end)
+      |> Nx.tensor(type: :s64)
 
-    columns =
-      Enum.map(starts, fn start ->
-        frame = h[start..(start + @frame - 1)//1]
-        windowed = Nx.multiply(frame, window)
-        spectrum = Nx.fft(windowed)
-        half = div(@frame, 2)
-        mag = spectrum[0..half//1] |> Nx.abs()
-        Nx.to_flat_list(mag)
-      end)
+    db = spectrogram_db(h, index)
 
-    peak =
-      columns
-      |> List.flatten()
-      |> Enum.max(fn -> 1.0e-12 end)
-      |> max(1.0e-12)
+    cells = Nx.to_list(db)
 
-    # columns: list (time) of lists (freq low→high). Reduce freq resolution and
-    # transpose into rows ordered high→low for display.
-    bin_count = div(@frame, 2) + 1
-    group = max(div(bin_count, @freq_bins), 1)
+    group = div(div(@frame, 2), @freq_rows)
 
-    freq_rows =
-      0..(bin_count - 1)//group
-      |> Enum.map(fn lo ->
-        hi = min(lo + group - 1, bin_count - 1)
-        center_bin = (lo + hi) / 2
+    freqs =
+      for row <- (@freq_rows - 1)..0//-1 do
+        center_bin = row * group + (group - 1) / 2
         center_bin * sample_rate / @frame
-      end)
-
-    cells =
-      for lo <- 0..(bin_count - 1)//group do
-        hi = min(lo + group - 1, bin_count - 1)
-
-        for col <- columns do
-          slice = Enum.slice(col, lo..hi)
-          avg = Enum.sum(slice) / length(slice)
-          db = 20.0 * :math.log10(max(avg, 1.0e-12) / peak)
-          Float.round(max(db, -80.0), 1)
-        end
       end
-
-    # reverse so highest frequency is the top row
-    cells = Enum.reverse(cells)
-    freqs = Enum.reverse(freq_rows)
 
     times = Enum.map(starts, fn s -> Float.round(s / sample_rate * 1000.0, 1) end)
 
@@ -85,8 +63,8 @@ defmodule AudioModeler.IR.Spectrogram do
       cells: cells,
       freqs: freqs,
       times: times,
-      rows: length(cells),
-      cols: length(columns)
+      rows: @freq_rows,
+      cols: length(starts)
     }
   end
 
@@ -96,9 +74,37 @@ defmodule AudioModeler.IR.Spectrogram do
     compute(AudioModeler.IR.Loader.mono(ir), ir.sample_rate)
   end
 
-  defp hann(size) do
+  # Gather frames, window, FFT, magnitude -> dB; returns {@freq_rows, frames}
+  # ordered high→low frequency, clamped to [-80, 0] dB. Frequency bins are
+  # mean-pooled down to @freq_rows to keep the rendered heatmap light.
+  defnp spectrogram_db(h, index) do
+    window = hann(@frame)
+    half = div(@frame, 2)
+    group = div(half, @freq_rows)
+
+    frames = Nx.take(h, index)
+
+    mags =
+      frames
+      |> Nx.multiply(window)
+      |> Nx.fft()
+      |> Nx.slice_along_axis(0, half, axis: 1)
+      |> Nx.abs()
+      |> Nx.reshape({:auto, @freq_rows, group})
+      |> Nx.mean(axes: [2])
+
+    peak = Nx.max(Nx.reduce_max(mags), 1.0e-12)
+    db = 20.0 * Nx.log10(Nx.max(mags / peak, 1.0e-12))
+
+    db
+    |> Nx.max(-80.0)
+    |> Nx.transpose()
+    |> Nx.reverse(axes: [0])
+  end
+
+  defnp hann(size) do
     Nx.iota({size})
-    |> Nx.multiply(2.0 * :math.pi() / (size - 1))
+    |> Nx.multiply(@hann_step)
     |> Nx.cos()
     |> Nx.multiply(-0.5)
     |> Nx.add(0.5)
