@@ -11,7 +11,14 @@ defmodule AudioModelerWeb.AudioControllerTest do
   end
 
   test "serves the EQ variant with a custom eq parameter", %{conn: conn} do
-    conn = get(conn, ~p"/audio?file=#{@ir}&source=clicks&variant=eq&eq=125:-6.0:1.4")
+    conn = get(conn, ~p"/audio?file=#{@ir}&source=clicks&variant=eq&eq=125:-6.0:1.4:1")
+
+    assert response_content_type(conn, :wav) =~ "audio/wav"
+    assert <<"RIFF", _::binary>> = response(conn, 200)
+  end
+
+  test "serves the EQ variant with high-pass and low-pass parameters", %{conn: conn} do
+    conn = get(conn, ~p"/audio?file=#{@ir}&source=clicks&variant=eq&eq=&hpf=100&lpf=8000")
 
     assert response_content_type(conn, :wav) =~ "audio/wav"
     assert <<"RIFF", _::binary>> = response(conn, 200)

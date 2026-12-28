@@ -296,15 +296,10 @@ defmodule AudioModelerWeb.IRFrequencyLive do
     """
   end
 
-  # Sum of each band's bell response (in dB) at a given frequency.
+  # Composite biquad magnitude (dB) at a frequency, matching the auralized audio.
   defp total_gain_at(bands, freq) do
-    Enum.reduce(bands, 0.0, fn b, acc ->
-      ratio = :math.log(freq / b.center) / :math.log(2)
-      # bell shape in octaves, width set by Q
-      bw = 1.0 / b.q
-      response = :math.exp(-(ratio * ratio) / (2 * bw * bw))
-      acc + b.gain_db * response
-    end)
+    coeffs = AudioModeler.Biquad.spec_coefficients(%{bands: bands, hpf: nil, lpf: nil})
+    AudioModeler.Biquad.magnitude_db(coeffs, freq)
   end
 
   @hm_w 920

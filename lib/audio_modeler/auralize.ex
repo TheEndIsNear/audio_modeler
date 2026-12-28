@@ -26,6 +26,7 @@ defmodule AudioModeler.Auralize do
   """
 
   alias AudioModeler.Auralize.Synth
+  alias AudioModeler.Biquad
   alias AudioModeler.IR
   alias AudioModeler.IR.Bands
   alias AudioModeler.IR.EQ
@@ -56,22 +57,33 @@ defmodule AudioModeler.Auralize do
   @doc """
   WAV binary for the in-room + EQ variant.
 
-  `eq` is either `:suggested` or an explicit list of `%{center, gain_db, q}`
-  bands. An empty list renders identically to the plain in-room variant.
+  `eq` is one of:
+
+    * `:suggested` – use the suggested correction (peaking bands, no HPF/LPF),
+    * a list of `%{center, gain_db, q}` bands, or
+    * a full spec map `%{bands: [...], hpf: nil | number, lpf: nil | number}`.
+
+  Bands carrying `on: false` are bypassed. An empty/no-op spec renders
+  identically to the plain in-room variant.
   """
-  @spec eq_wav(String.t(), String.t(), :suggested | [map()]) ::
+  @spec eq_wav(String.t(), String.t(), :suggested | [map()] | map()) ::
           {:ok, binary()} | {:error, term()}
   def eq_wav(file, source, :suggested) do
     with :ok <- validate(file, source) do
-      eq_wav(file, source, suggested_bands(file))
+      eq_wav(file, source, %{bands: suggested_bands(file), hpf: nil, lpf: nil})
     end
   end
 
   def eq_wav(file, source, bands) when is_list(bands) do
+    eq_wav(file, source, %{bands: bands, hpf: nil, lpf: nil})
+  end
+
+  def eq_wav(file, source, spec) when is_map(spec) do
     with :ok <- validate(file, source),
          {:ok, base} <- base(file, source) do
-      key = encode_eq(bands)
-      {:ok, cache_fetch({:eq_wav, file, source, key}, fn -> render_eq(base, bands) end)}
+      spec = normalize_spec(spec)
+      key = encode_spec(spec)
+      {:ok, cache_fetch({:eq_wav, file, source, key}, fn -> render_eq(base, spec) end)}
     end
   end
 
@@ -107,15 +119,24 @@ defmodule AudioModeler.Auralize do
     end
   end
 
-  @doc "Encodes EQ bands into a compact `center:gain:q,...` string for URLs/cache keys."
+  @doc """
+  Encodes EQ bands into a compact `center:gain:q:on,...` string (`on` is `1`/`0`)
+  for URLs and cache keys.
+  """
   @spec encode_eq([map()]) :: String.t()
   def encode_eq(bands) do
     bands
     |> Enum.sort_by(& &1.center)
-    |> Enum.map_join(",", fn b -> "#{b.center}:#{trim_float(b.gain_db)}:#{trim_float(b.q)}" end)
+    |> Enum.map_join(",", fn b ->
+      on = if Map.get(b, :on, true), do: "1", else: "0"
+      "#{b.center}:#{trim_float(b.gain_db)}:#{trim_float(b.q)}:#{on}"
+    end)
   end
 
-  @doc "Parses a `center:gain:q,...` string back into validated EQ bands."
+  @doc """
+  Parses a `center:gain:q[:on],...` string back into validated EQ bands. The
+  `on` flag is optional and defaults to enabled.
+  """
   @spec parse_eq(String.t() | nil) :: [map()]
   def parse_eq(nil), do: []
   def parse_eq(""), do: []
@@ -123,22 +144,51 @@ defmodule AudioModeler.Auralize do
   def parse_eq(string) do
     string
     |> String.split(",", trim: true)
-    |> Enum.flat_map(fn part ->
-      case String.split(part, ":") do
-        [c, g, q] ->
-          with {center, _} <- Integer.parse(c),
-               {gain, _} <- Float.parse(g),
-               {q_val, _} <- Float.parse(q) do
-            [%{center: center, gain_db: clamp(gain, -12.0, 12.0), q: clamp(q_val, 0.3, 8.0)}]
-          else
-            _ -> []
-          end
-
-        _ ->
-          []
-      end
-    end)
+    |> Enum.flat_map(&parse_band/1)
   end
+
+  defp parse_band(part) do
+    case String.split(part, ":") do
+      [c, g, q | rest] ->
+        with {center, _} <- Integer.parse(c),
+             {gain, _} <- Float.parse(g),
+             {q_val, _} <- Float.parse(q) do
+          on = rest != ["0"]
+
+          [
+            %{
+              center: center,
+              gain_db: clamp(gain, -12.0, 12.0),
+              q: clamp(q_val, 0.3, 8.0),
+              on: on
+            }
+          ]
+        else
+          _ -> []
+        end
+
+      _ ->
+        []
+    end
+  end
+
+  @doc "Encodes a full EQ spec (bands + HPF + LPF) into a cache-key string."
+  @spec encode_spec(map()) :: String.t()
+  def encode_spec(spec) do
+    spec = normalize_spec(spec)
+    "#{encode_eq(spec.bands)}|h#{spec.hpf}|l#{spec.lpf}"
+  end
+
+  defp normalize_spec(spec) do
+    %{
+      bands: Map.get(spec, :bands, []),
+      hpf: clamp_freq(Map.get(spec, :hpf), 20.0, 2000.0),
+      lpf: clamp_freq(Map.get(spec, :lpf), 500.0, 20_000.0)
+    }
+  end
+
+  defp clamp_freq(nil, _lo, _hi), do: nil
+  defp clamp_freq(f, lo, hi) when is_number(f), do: clamp(f * 1.0, lo, hi)
 
   # ---- internals ----------------------------------------------------------
 
@@ -200,13 +250,17 @@ defmodule AudioModeler.Auralize do
   defp encode_base(base, :dry), do: WavEncoder.encode(normalize_alone(base.dry), base.sr)
   defp encode_base(base, :wet), do: WavEncoder.encode(Nx.multiply(base.wet, base.scale), base.sr)
 
-  defp render_eq(base, []), do: encode_base(base, :wet)
+  defp render_eq(base, spec) do
+    case Biquad.spec_coefficients(spec, base.sr) do
+      [] ->
+        encode_base(base, :wet)
 
-  defp render_eq(base, bands) do
-    gain = eq_gain(base.pad, base.sr, bands)
-    eq_wet_f = base.dry_f |> Nx.multiply(base.ir_f) |> Nx.multiply(gain)
-    eq_wet = trim(Nx.real(Nx.ifft(eq_wet_f)), base.out_len)
-    WavEncoder.encode(Nx.multiply(eq_wet, base.scale), base.sr)
+      coeffs ->
+        gain = biquad_response(base.pad, coeffs)
+        eq_wet_f = base.dry_f |> Nx.multiply(base.ir_f) |> Nx.multiply(gain)
+        eq_wet = trim(Nx.real(Nx.ifft(eq_wet_f)), base.out_len)
+        WavEncoder.encode(Nx.multiply(eq_wet, base.scale), base.sr)
+    end
   end
 
   defp cached_dry(source, sr) do
@@ -235,28 +289,36 @@ defmodule AudioModeler.Auralize do
     end
   end
 
-  # Linear EQ magnitude per FFT bin from the composite bell curve (Gaussian
-  # bells in octaves, matching the Frequency page's displayed curve).
-  defp eq_gain(n, sample_rate, bands) do
-    freqs = bin_freqs(n, sample_rate) |> Nx.add(1.0e-6)
-    ln2 = :math.log(2)
-
-    db =
-      Enum.reduce(bands, Nx.broadcast(Nx.tensor(0.0, type: :f32), {n}), fn band, acc ->
-        ratio = Nx.divide(Nx.log(Nx.divide(freqs, band.center)), ln2)
-        bw = 1.0 / band.q
-        response = Nx.exp(Nx.divide(Nx.pow(ratio, 2), -2.0 * bw * bw))
-        Nx.add(acc, Nx.multiply(response, band.gain_db))
-      end)
-
-    Nx.pow(10.0, Nx.divide(db, 20.0))
-  end
-
-  defp bin_freqs(n, sample_rate) do
-    k = Nx.iota({n})
+  # Exact complex frequency response of a cascade of biquads (given as coefficient
+  # tuples), evaluated at every FFT bin. Multiplying the spectrum by this is
+  # equivalent to running the minimum-phase IIR biquads in the time domain (with
+  # negligible wrap-around given the heavy zero-padding), so it matches a DAW's
+  # channel-strip EQ in both magnitude and phase.
+  defp biquad_response(n, coeffs) do
+    k = Nx.iota({n}, type: :f32)
     half = div(n, 2)
-    folded = Nx.select(Nx.greater(k, half), Nx.subtract(k, n), k)
-    folded |> Nx.abs() |> Nx.multiply(sample_rate / n)
+    # Signed bin index -> normalized angular frequency w = 2*pi*k/n. The negative
+    # frequencies (k > n/2) make the response conjugate-symmetric, so the output
+    # stays real.
+    signed = Nx.select(Nx.greater(k, half), Nx.subtract(k, n), k)
+    w = Nx.multiply(signed, 2.0 * :math.pi() / n)
+
+    cos_w = Nx.cos(w)
+    sin_w = Nx.sin(w)
+    cos_2w = Nx.cos(Nx.multiply(w, 2.0))
+    sin_2w = Nx.sin(Nx.multiply(w, 2.0))
+
+    ones = Nx.complex(Nx.broadcast(1.0, {n}), Nx.broadcast(0.0, {n}))
+
+    Enum.reduce(coeffs, ones, fn {b0, b1, b2, a0, a1, a2}, acc ->
+      num_re = cos_w |> Nx.multiply(b1) |> Nx.add(Nx.multiply(cos_2w, b2)) |> Nx.add(b0)
+      num_im = sin_w |> Nx.multiply(b1) |> Nx.add(Nx.multiply(sin_2w, b2)) |> Nx.negate()
+      den_re = cos_w |> Nx.multiply(a1) |> Nx.add(Nx.multiply(cos_2w, a2)) |> Nx.add(a0)
+      den_im = sin_w |> Nx.multiply(a1) |> Nx.add(Nx.multiply(sin_2w, a2)) |> Nx.negate()
+
+      h = Nx.divide(Nx.complex(num_re, num_im), Nx.complex(den_re, den_im))
+      Nx.multiply(acc, h)
+    end)
   end
 
   defp normalize_alone(sig) do

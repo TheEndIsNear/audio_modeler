@@ -13,7 +13,7 @@ defmodule AudioModelerWeb.AudioController do
       case variant do
         "dry" -> Auralize.base_wav(file, source, :dry)
         "wet" -> Auralize.base_wav(file, source, :wet)
-        "eq" -> Auralize.eq_wav(file, source, eq_bands(params))
+        "eq" -> Auralize.eq_wav(file, source, eq_spec(file, params))
         _ -> {:error, :unknown_variant}
       end
 
@@ -22,10 +22,26 @@ defmodule AudioModelerWeb.AudioController do
 
   def show(conn, _params), do: send_resp(conn, 400, "missing parameters")
 
-  defp eq_bands(params) do
-    case Map.get(params, "eq") do
-      nil -> :suggested
-      str -> Auralize.parse_eq(str)
+  defp eq_spec(file, params) do
+    bands =
+      case Map.get(params, "eq") do
+        nil -> Auralize.suggested_bands(file)
+        str -> Auralize.parse_eq(str)
+      end
+
+    %{
+      bands: bands,
+      hpf: parse_freq(Map.get(params, "hpf")),
+      lpf: parse_freq(Map.get(params, "lpf"))
+    }
+  end
+
+  defp parse_freq(nil), do: nil
+
+  defp parse_freq(str) do
+    case Float.parse(str) do
+      {f, _} when f > 0 -> f
+      _ -> nil
     end
   end
 

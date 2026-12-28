@@ -9,7 +9,37 @@ defmodule AudioModelerWeb.IRAuralizeLive do
   alias AudioModeler.Auralize.Synth
   alias AudioModeler.IR
 
-  @octaves [63, 125, 250, 500, 1000, 2000, 4000, 8000, 16_000]
+  @eq_frequencies [
+    31,
+    40,
+    50,
+    63,
+    80,
+    100,
+    125,
+    160,
+    200,
+    250,
+    315,
+    400,
+    500,
+    630,
+    800,
+    1000,
+    1250,
+    1600,
+    2000,
+    2500,
+    3150,
+    4000,
+    5000,
+    6300,
+    8000,
+    10_000,
+    12_500,
+    16_000,
+    20_000
+  ]
 
   @impl true
   def mount(_params, _session, socket) do
@@ -19,9 +49,11 @@ defmodule AudioModelerWeb.IRAuralizeLive do
       |> assign(:files, IR.list())
       |> assign(:sources, Synth.sources())
       |> assign(:source, "clicks")
-      |> assign(:octaves, @octaves)
+      |> assign(:frequencies, @eq_frequencies)
       |> assign(:eq_bands, [])
       |> assign(:suggested, [])
+      |> assign(:hpf, %{on: false, freq: 80.0})
+      |> assign(:lpf, %{on: false, freq: 16_000.0})
       |> assign(:eq_summary, nil)
       |> assign(:rendering, false)
       |> assign(:rendering_key, nil)
@@ -60,11 +92,24 @@ defmodule AudioModelerWeb.IRAuralizeLive do
     {:noreply, update_band(socket, to_int(c), :q, to_float(v), 0.3, 8.0)}
   end
 
+  def handle_event("toggle_band", %{"center" => c}, socket) do
+    center = to_int(c)
+
+    bands =
+      Enum.map(socket.assigns.eq_bands, fn band ->
+        if band.center == center, do: %{band | on: not band.on}, else: band
+      end)
+
+    {:noreply, assign(socket, :eq_bands, bands)}
+  end
+
   def handle_event("remove_band", %{"center" => c}, socket) do
     center = to_int(c)
     bands = Enum.reject(socket.assigns.eq_bands, &(&1.center == center))
     {:noreply, assign(socket, :eq_bands, bands)}
   end
+
+  def handle_event("add_band", %{"center" => ""}, socket), do: {:noreply, socket}
 
   def handle_event("add_band", %{"center" => c}, socket) do
     center = to_int(c)
@@ -73,7 +118,7 @@ defmodule AudioModelerWeb.IRAuralizeLive do
       if Enum.any?(socket.assigns.eq_bands, &(&1.center == center)) do
         socket.assigns.eq_bands
       else
-        [%{center: center, gain_db: -3.0, q: 1.4} | socket.assigns.eq_bands]
+        [%{center: center, gain_db: -3.0, q: 1.4, on: true} | socket.assigns.eq_bands]
         |> Enum.sort_by(& &1.center)
       end
 
@@ -81,7 +126,27 @@ defmodule AudioModelerWeb.IRAuralizeLive do
   end
 
   def handle_event("reset_eq", _params, socket) do
-    {:noreply, assign(socket, :eq_bands, socket.assigns.suggested)}
+    {:noreply,
+     socket
+     |> assign(:eq_bands, socket.assigns.suggested)
+     |> assign(:hpf, %{on: false, freq: 80.0})
+     |> assign(:lpf, %{on: false, freq: 16_000.0})}
+  end
+
+  def handle_event("toggle_hpf", _params, socket) do
+    {:noreply, update(socket, :hpf, &%{&1 | on: not &1.on})}
+  end
+
+  def handle_event("toggle_lpf", _params, socket) do
+    {:noreply, update(socket, :lpf, &%{&1 | on: not &1.on})}
+  end
+
+  def handle_event("set_hpf", %{"value" => v}, socket) do
+    {:noreply, update(socket, :hpf, &%{&1 | freq: clamp(to_float(v), 20.0, 2000.0)})}
+  end
+
+  def handle_event("set_lpf", %{"value" => v}, socket) do
+    {:noreply, update(socket, :lpf, &%{&1 | freq: clamp(to_float(v), 500.0, 20_000.0)})}
   end
 
   @impl true
@@ -106,9 +171,11 @@ defmodule AudioModelerWeb.IRAuralizeLive do
   defp load_eq(socket, name) do
     case IR.eq(name) do
       {:ok, eq} ->
+        bands = Enum.map(eq.bands, &Map.put(Map.take(&1, [:center, :gain_db, :q]), :on, true))
+
         assign(socket,
-          eq_bands: eq.bands,
-          suggested: eq.bands,
+          eq_bands: bands,
+          suggested: bands,
           eq_summary: eq.summary,
           error: nil
         )
@@ -150,7 +217,7 @@ defmodule AudioModelerWeb.IRAuralizeLive do
   def render(assigns) do
     ~H"""
     <Layouts.app flash={@flash}>
-      <div class="mx-auto max-w-5xl">
+      <div class="mx-auto max-w-7xl">
         <div class="mb-6">
           <h1 class="text-2xl font-bold tracking-tight">Auralize</h1>
           <p class="text-sm opacity-70 mt-1">
@@ -193,13 +260,21 @@ defmodule AudioModelerWeb.IRAuralizeLive do
                     title="In Room + EQ"
                     subtitle="your EQ, applied before the room"
                     accent="success"
-                    src={audio_src(@selected, @source, "eq", @eq_bands)}
-                    key={"eq-#{@source}-#{eq_key(@eq_bands)}"}
+                    src={eq_audio_src(@selected, @source, @eq_bands, @hpf, @lpf)}
+                    key={"eq-#{@source}-#{spec_key(@eq_bands, @hpf, @lpf)}"}
                   />
                 </div>
               <% end %>
 
-              <.eq_editor eq_bands={@eq_bands} summary={@eq_summary} octaves={@octaves} />
+              <.filter_strip hpf={@hpf} lpf={@lpf} />
+
+              <.eq_editor
+                eq_bands={@eq_bands}
+                hpf={@hpf}
+                lpf={@lpf}
+                summary={@eq_summary}
+                frequencies={@frequencies}
+              />
 
               <p class="text-[11px] opacity-50 leading-snug">
                 Audio is rendered on the server by convolving the dry source with the impulse
@@ -284,13 +359,109 @@ defmodule AudioModelerWeb.IRAuralizeLive do
     """
   end
 
+  attr :hpf, :map, required: true
+  attr :lpf, :map, required: true
+
+  defp filter_strip(assigns) do
+    ~H"""
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+      <.cut_filter
+        label="High-pass (low cut)"
+        hint="rolls off below the cutoff"
+        toggle="toggle_hpf"
+        change="set_hpf"
+        filter={@hpf}
+        min={20}
+        max={2000}
+        step={1}
+      />
+      <.cut_filter
+        label="Low-pass (high cut)"
+        hint="rolls off above the cutoff"
+        toggle="toggle_lpf"
+        change="set_lpf"
+        filter={@lpf}
+        min={500}
+        max={20_000}
+        step={100}
+      />
+    </div>
+    """
+  end
+
+  attr :label, :string, required: true
+  attr :hint, :string, required: true
+  attr :toggle, :string, required: true
+  attr :change, :string, required: true
+  attr :filter, :map, required: true
+  attr :min, :integer, required: true
+  attr :max, :integer, required: true
+  attr :step, :integer, required: true
+
+  defp cut_filter(assigns) do
+    ~H"""
+    <div class={[
+      "rounded-xl border p-4 transition-colors",
+      if(@filter.on, do: "border-primary/50 bg-primary/5", else: "border-base-300 bg-base-100")
+    ]}>
+      <div class="flex items-center justify-between mb-2">
+        <div>
+          <h3 class="text-sm font-semibold">{@label}</h3>
+          <p class="text-[11px] opacity-50">{@hint}</p>
+        </div>
+        <button
+          id={"toggle-#{@toggle}"}
+          phx-click={@toggle}
+          role="switch"
+          aria-checked={to_string(@filter.on)}
+          class={[
+            "relative h-6 w-11 rounded-full transition-colors",
+            if(@filter.on, do: "bg-primary", else: "bg-base-300")
+          ]}
+        >
+          <span class={[
+            "absolute top-0.5 size-5 rounded-full bg-base-100 shadow transition-all",
+            if(@filter.on, do: "left-[1.375rem]", else: "left-0.5")
+          ]} />
+        </button>
+      </div>
+
+      <div class={["flex items-center gap-3", not @filter.on && "opacity-40"]}>
+        <input
+          type="range"
+          min={@min}
+          max={@max}
+          step={@step}
+          value={round(@filter.freq)}
+          phx-change={@change}
+          phx-debounce="80"
+          disabled={not @filter.on}
+          name="value"
+          class="w-full"
+          aria-label={"#{@label} cutoff"}
+        />
+        <span class="w-16 text-right text-sm font-semibold tabular-nums">
+          {format_hz(round(@filter.freq))}
+        </span>
+      </div>
+    </div>
+    """
+  end
+
   attr :eq_bands, :list, required: true
+  attr :hpf, :map, required: true
+  attr :lpf, :map, required: true
   attr :summary, :string, default: nil
-  attr :octaves, :list, required: true
+  attr :frequencies, :list, required: true
 
   defp eq_editor(assigns) do
-    available = assigns.octaves -- Enum.map(assigns.eq_bands, & &1.center)
-    assigns = assign(assigns, :available, available)
+    available = assigns.frequencies -- Enum.map(assigns.eq_bands, & &1.center)
+    spec = current_spec(assigns.eq_bands, assigns.hpf, assigns.lpf)
+
+    assigns =
+      assigns
+      |> assign(:available, available)
+      |> assign(:spec, spec)
 
     ~H"""
     <div class="rounded-xl border border-base-300 bg-base-100 p-4">
@@ -306,20 +477,41 @@ defmodule AudioModelerWeb.IRAuralizeLive do
       </div>
       <p :if={@summary} class="text-xs opacity-60 mb-3">{@summary}</p>
 
-      <div class="w-full overflow-hidden mb-4">
-        {Phoenix.HTML.raw(eq_curve_svg(@eq_bands))}
+      <div class="w-full overflow-hidden mb-4 rounded-xl bg-slate-950 ring-1 ring-slate-800 p-2">
+        {Phoenix.HTML.raw(eq_curve_svg(@spec))}
       </div>
 
       <div :if={@eq_bands == []} class="text-sm opacity-60 mb-3">
-        No EQ bands — “In Room + EQ” currently matches “In Room”. Add a band below.
+        No EQ bands — add one below.
       </div>
 
       <div class="space-y-3">
         <div
           :for={band <- @eq_bands}
           id={"band-#{band.center}"}
-          class="grid grid-cols-[4rem_1fr_5rem_2rem] items-center gap-3"
+          class={[
+            "grid grid-cols-[2.5rem_3.5rem_1fr_5rem_2rem] items-center gap-3",
+            not band.on && "opacity-45"
+          ]}
         >
+          <button
+            id={"toggle-band-#{band.center}"}
+            phx-click="toggle_band"
+            phx-value-center={band.center}
+            role="switch"
+            aria-checked={to_string(band.on)}
+            title={if(band.on, do: "Band on", else: "Band bypassed")}
+            class={[
+              "relative h-5 w-9 rounded-full transition-colors",
+              if(band.on, do: "bg-success", else: "bg-base-300")
+            ]}
+          >
+            <span class={[
+              "absolute top-0.5 size-4 rounded-full bg-base-100 shadow transition-all",
+              if(band.on, do: "left-[1.125rem]", else: "left-0.5")
+            ]} />
+          </button>
+
           <span class="text-sm font-semibold tabular-nums">{format_hz(band.center)}</span>
 
           <div class="flex items-center gap-2">
@@ -332,6 +524,7 @@ defmodule AudioModelerWeb.IRAuralizeLive do
               phx-change="set_gain"
               phx-value-center={band.center}
               phx-debounce="80"
+              disabled={not band.on}
               name="value"
               class="w-full"
               aria-label={"#{band.center} Hz gain"}
@@ -372,82 +565,182 @@ defmodule AudioModelerWeb.IRAuralizeLive do
         </div>
       </div>
 
-      <div :if={@available != []} class="mt-4 flex flex-wrap items-center gap-2">
-        <span class="text-[11px] opacity-50">Add band:</span>
-        <button
-          :for={center <- @available}
-          phx-click="add_band"
-          phx-value-center={center}
-          class="text-xs tabular-nums rounded-full border border-base-300 px-2.5 py-1 hover:bg-base-200"
+      <form
+        :if={@available != []}
+        id="add-band-form"
+        phx-change="add_band"
+        class="mt-4 flex items-center gap-2"
+      >
+        <label class="text-[11px] opacity-50">Add band</label>
+        <select
+          name="center"
+          class="rounded-lg border border-base-300 bg-base-100 px-2 py-1 text-xs"
         >
-          + {format_hz(center)}
-        </button>
-      </div>
+          <option value="">Choose frequency…</option>
+          <option :for={center <- @available} value={center}>{format_hz(center)} Hz</option>
+        </select>
+      </form>
     </div>
     """
   end
 
   # ---- EQ curve SVG -------------------------------------------------------
 
-  @eq_w 920
-  @eq_h 150
+  @eq_w 960
+  @eq_h 320
+  @eq_pad_l 34
+  @eq_pad_b 20
+  @eq_range 15.0
+  @band_colors ~w(#f97316 #eab308 #22c55e #06b6d4 #3b82f6 #a855f7 #ec4899 #f43f5e)
 
-  defp eq_curve_svg(bands) do
+  defp eq_curve_svg(spec) do
     f_min = :math.log10(20)
     f_max = :math.log10(20_000)
-    mid = @eq_h / 2
+    plot_w = @eq_w - @eq_pad_l
+    plot_h = @eq_h - @eq_pad_b
+    mid = plot_h / 2
 
-    path =
-      0..200
+    x_of = fn freq -> @eq_pad_l + (:math.log10(freq) - f_min) / (f_max - f_min) * plot_w end
+    y_of = fn gain -> mid - gain / @eq_range * (mid - 12) end
+
+    coeffs = AudioModeler.Biquad.spec_coefficients(spec)
+
+    # Enabled bands, colored by center order, for individual curves + nodes.
+    colored_bands =
+      spec.bands
+      |> Enum.filter(& &1.on)
+      |> Enum.sort_by(& &1.center)
+      |> Enum.with_index()
+      |> Enum.map(fn {b, i} -> {b, Enum.at(@band_colors, rem(i, length(@band_colors)))} end)
+
+    gridlines =
+      [12, 6, 0, -6, -12]
+      |> Enum.map_join("", fn db ->
+        y = y_of.(db)
+        weight = if db == 0, do: "0.35", else: "0.12"
+
+        "<line x1=\"#{@eq_pad_l}\" y1=\"#{fnum(y)}\" x2=\"#{@eq_w}\" y2=\"#{fnum(y)}\" stroke=\"#64748b\" stroke-opacity=\"#{weight}\" />" <>
+          "<text x=\"#{@eq_pad_l - 6}\" y=\"#{fnum(y + 3)}\" text-anchor=\"end\" font-size=\"10\" fill=\"#94a3b8\" fill-opacity=\"0.7\">#{if(db > 0, do: "+")}#{db}</text>"
+      end)
+
+    freq_grid =
+      [31, 50, 100, 200, 500, 1000, 2000, 5000, 10_000, 20_000]
+      |> Enum.map_join("", fn f ->
+        x = x_of.(f)
+
+        "<line x1=\"#{fnum(x)}\" y1=\"0\" x2=\"#{fnum(x)}\" y2=\"#{fnum(plot_h)}\" stroke=\"#64748b\" stroke-opacity=\"0.1\" />" <>
+          "<text x=\"#{fnum(x)}\" y=\"#{@eq_h - 6}\" text-anchor=\"middle\" font-size=\"10\" fill=\"#94a3b8\" fill-opacity=\"0.7\">#{format_hz(f)}</text>"
+      end)
+
+    samples = 0..300
+
+    curve_point = fn cs, i ->
+      lf = f_min + (f_max - f_min) * i / 300
+      freq = :math.pow(10, lf)
+      {x_of.(freq), y_of.(AudioModeler.Biquad.magnitude_db(cs, freq))}
+    end
+
+    line_path =
+      samples
       |> Enum.map_join(" ", fn i ->
-        lf = f_min + (f_max - f_min) * i / 200
-        freq = :math.pow(10, lf)
-        gain = total_gain_at(bands, freq)
-        x = i / 200 * @eq_w
-        y = mid - gain / 12.0 * (mid - 8)
+        {x, y} = curve_point.(coeffs, i)
         cmd = if i == 0, do: "M", else: "L"
         "#{cmd}#{fnum(x)},#{fnum(y)}"
       end)
 
-    markers =
-      Enum.map_join(bands, "", fn b ->
-        x = (:math.log10(b.center) - f_min) / (f_max - f_min) * @eq_w
+    {x0, _} = curve_point.(coeffs, 0)
+    {xn, _} = curve_point.(coeffs, 300)
 
-        "<line x1=\"#{fnum(x)}\" y1=\"0\" x2=\"#{fnum(x)}\" y2=\"#{@eq_h}\" stroke=\"currentColor\" stroke-opacity=\"0.1\" />" <>
-          "<text x=\"#{fnum(x + 3)}\" y=\"12\" font-size=\"9\" fill=\"currentColor\" fill-opacity=\"0.5\">#{format_hz(b.center)}</text>"
+    fill_path =
+      "M#{fnum(x0)},#{fnum(mid)} " <>
+        Enum.map_join(samples, " ", fn i ->
+          {x, y} = curve_point.(coeffs, i)
+          "L#{fnum(x)},#{fnum(y)}"
+        end) <> " L#{fnum(xn)},#{fnum(mid)} Z"
+
+    band_curves =
+      Enum.map_join(colored_bands, "", fn {b, color} ->
+        cs = [
+          AudioModeler.Biquad.peaking(b.gain_db, b.center, b.q, AudioModeler.Biquad.default_fs())
+        ]
+
+        d =
+          Enum.map_join(samples, " ", fn i ->
+            {x, y} = curve_point.(cs, i)
+            cmd = if i == 0, do: "M", else: "L"
+            "#{cmd}#{fnum(x)},#{fnum(y)}"
+          end)
+
+        "<path d=\"#{d}\" fill=\"none\" stroke=\"#{color}\" stroke-opacity=\"0.4\" stroke-width=\"1\" />"
+      end)
+
+    nodes =
+      Enum.map_join(colored_bands, "", fn {b, color} ->
+        x = x_of.(b.center)
+        y = y_of.(b.gain_db)
+
+        "<circle cx=\"#{fnum(x)}\" cy=\"#{fnum(y)}\" r=\"7\" fill=\"#{color}\" fill-opacity=\"0.25\" stroke=\"#{color}\" stroke-width=\"2\" />" <>
+          "<circle cx=\"#{fnum(x)}\" cy=\"#{fnum(y)}\" r=\"2\" fill=\"#{color}\" />" <>
+          "<text x=\"#{fnum(x)}\" y=\"#{fnum(y - 12)}\" text-anchor=\"middle\" font-size=\"10\" font-weight=\"600\" fill=\"#{color}\">#{format_hz(b.center)}</text>"
+      end)
+
+    cut_markers =
+      [{spec.hpf, "HPF"}, {spec.lpf, "LPF"}]
+      |> Enum.reject(fn {f, _} -> is_nil(f) end)
+      |> Enum.map_join("", fn {f, label} ->
+        x = x_of.(f)
+
+        "<line x1=\"#{fnum(x)}\" y1=\"0\" x2=\"#{fnum(x)}\" y2=\"#{fnum(plot_h)}\" stroke=\"#38bdf8\" stroke-opacity=\"0.5\" stroke-dasharray=\"4 3\" />" <>
+          "<text x=\"#{fnum(x)}\" y=\"12\" text-anchor=\"middle\" font-size=\"9\" font-weight=\"600\" fill=\"#38bdf8\">#{label}</text>"
       end)
 
     """
-    <svg viewBox="0 0 #{@eq_w} #{@eq_h}" class="w-full h-auto" preserveAspectRatio="none">
-      <line x1="0" y1="#{mid}" x2="#{@eq_w}" y2="#{mid}" stroke="currentColor" stroke-opacity="0.2" stroke-dasharray="4 4" />
-      #{markers}
-      <path d="#{path}" fill="none" stroke="var(--color-success, #16a34a)" stroke-width="2" />
+    <svg viewBox="0 0 #{@eq_w} #{@eq_h}" class="w-full h-auto" preserveAspectRatio="xMidYMid meet" font-family="ui-sans-serif, system-ui, sans-serif">
+      <defs>
+        <linearGradient id="eq-fill" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#22c55e" stop-opacity="0.35" />
+          <stop offset="100%" stop-color="#22c55e" stop-opacity="0.02" />
+        </linearGradient>
+      </defs>
+      #{gridlines}
+      #{freq_grid}
+      #{cut_markers}
+      <path d="#{fill_path}" fill="url(#eq-fill)" stroke="none" />
+      #{band_curves}
+      <path d="#{line_path}" fill="none" stroke="#4ade80" stroke-width="2.5" stroke-linejoin="round" />
+      #{nodes}
     </svg>
     """
   end
 
-  defp total_gain_at(bands, freq) do
-    Enum.reduce(bands, 0.0, fn b, acc ->
-      ratio = :math.log(freq / b.center) / :math.log(2)
-      bw = 1.0 / b.q
-      response = :math.exp(-(ratio * ratio) / (2 * bw * bw))
-      acc + b.gain_db * response
-    end)
-  end
-
   # ---- helpers ------------------------------------------------------------
 
-  defp audio_src(file, source, "eq", eq_bands) do
-    eq = URI.encode_www_form(Auralize.encode_eq(eq_bands))
-
-    "/audio?file=#{URI.encode_www_form(file)}&source=#{URI.encode_www_form(source)}&variant=eq&eq=#{eq}"
+  defp current_spec(eq_bands, hpf, lpf) do
+    %{
+      bands: eq_bands,
+      hpf: if(hpf.on, do: hpf.freq),
+      lpf: if(lpf.on, do: lpf.freq)
+    }
   end
 
   defp audio_src(file, source, variant, _eq_bands) do
     "/audio?file=#{URI.encode_www_form(file)}&source=#{URI.encode_www_form(source)}&variant=#{variant}"
   end
 
-  defp eq_key(eq_bands), do: :erlang.phash2(Auralize.encode_eq(eq_bands))
+  defp eq_audio_src(file, source, eq_bands, hpf, lpf) do
+    spec = current_spec(eq_bands, hpf, lpf)
+    eq = URI.encode_www_form(Auralize.encode_eq(spec.bands))
+
+    "/audio?file=#{URI.encode_www_form(file)}&source=#{URI.encode_www_form(source)}&variant=eq&eq=#{eq}" <>
+      freq_param("hpf", spec.hpf) <> freq_param("lpf", spec.lpf)
+  end
+
+  defp freq_param(_name, nil), do: ""
+  defp freq_param(name, freq), do: "&#{name}=#{round(freq)}"
+
+  defp spec_key(eq_bands, hpf, lpf) do
+    :erlang.phash2(Auralize.encode_spec(current_spec(eq_bands, hpf, lpf)))
+  end
 
   defp format_hz(hz) when hz >= 1000, do: "#{Float.round(hz / 1000, 1)}k"
   defp format_hz(hz), do: "#{round(hz)}"
