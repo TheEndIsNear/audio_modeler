@@ -1,7 +1,7 @@
 defmodule AudioModeler.Auralize do
   @moduledoc """
   Renders auralized audio: a dry source played "in" a room by convolving it with
-  the room's impulse response, optionally with the suggested EQ applied first.
+  the room's impulse response, optionally with an EQ applied first.
 
   Everything runs on the native Nx backend:
 
@@ -9,14 +9,20 @@ defmodule AudioModeler.Auralize do
     * the EQ is applied in the frequency domain using the same composite bell
       curve shown on the Frequency page, so the audible EQ matches the visual.
 
-  Three variants are produced and cached together per `{file, source}`:
+  The EQ can be the suggested correction or a user-customized band list.
 
-    * `:dry` – the source alone
-    * `:wet` – source ⊛ IR (the room)
-    * `:eq`  – (EQ · source) ⊛ IR (the room with corrective EQ)
+  ## Caching
 
-  The `:wet` and `:eq` variants share a normalization factor so the EQ's level
-  change is audible and fair in an A/B comparison.
+  Expensive intermediates are cached in ETS and shared across renders:
+
+    * the padded IR spectrum per `{file, pad}` (the dominant cost, shared by both
+      dry sources of a room),
+    * the synthesized dry source and its spectrum,
+    * a per-`{file, source}` "base" (dry/wet signals + shared normalization), and
+    * the encoded WAV for each variant, keyed by EQ settings for the EQ variant.
+
+  `:wet` and `:eq` share one normalization factor so the EQ's level change is
+  audible and fair in an A/B comparison.
   """
 
   alias AudioModeler.Auralize.Synth
@@ -27,7 +33,6 @@ defmodule AudioModeler.Auralize do
   alias AudioModeler.IR.WavEncoder
 
   @cache :auralize_cache
-  @variants [:dry, :wet, :eq]
 
   @doc "Ensures the ETS cache table exists (called from the supervision tree)."
   def init_cache do
@@ -38,22 +43,104 @@ defmodule AudioModeler.Auralize do
     :ok
   end
 
-  @doc "List of renderable variant ids."
-  def variants, do: @variants
-
-  @doc """
-  Returns the WAV binary for a `{file, source, variant}`, rendering and caching
-  all variants on a cache miss.
-  """
-  @spec wav(String.t(), String.t(), atom()) :: {:ok, binary()} | {:error, term()}
-  def wav(file, source, variant) when variant in @variants do
+  @doc "WAV binary for the dry or in-room (wet) variant of `{file, source}`."
+  @spec base_wav(String.t(), String.t(), :dry | :wet) ::
+          {:ok, binary()} | {:error, term()}
+  def base_wav(file, source, variant) when variant in [:dry, :wet] do
     with :ok <- validate(file, source),
-         {:ok, rendered} <- fetch(file, source) do
-      {:ok, Map.fetch!(rendered, variant)}
+         {:ok, base} <- base(file, source) do
+      {:ok, cache_fetch({:wav, file, source, variant}, fn -> encode_base(base, variant) end)}
     end
   end
 
-  def wav(_file, _source, _variant), do: {:error, :unknown_variant}
+  @doc """
+  WAV binary for the in-room + EQ variant.
+
+  `eq` is either `:suggested` or an explicit list of `%{center, gain_db, q}`
+  bands. An empty list renders identically to the plain in-room variant.
+  """
+  @spec eq_wav(String.t(), String.t(), :suggested | [map()]) ::
+          {:ok, binary()} | {:error, term()}
+  def eq_wav(file, source, :suggested) do
+    with :ok <- validate(file, source) do
+      eq_wav(file, source, suggested_bands(file))
+    end
+  end
+
+  def eq_wav(file, source, bands) when is_list(bands) do
+    with :ok <- validate(file, source),
+         {:ok, base} <- base(file, source) do
+      key = encode_eq(bands)
+      {:ok, cache_fetch({:eq_wav, file, source, key}, fn -> render_eq(base, bands) end)}
+    end
+  end
+
+  @doc "Whether the dry/wet variants of `{file, source}` are already cached."
+  @spec cached?(String.t(), String.t()) :: boolean()
+  def cached?(file, source) do
+    init_cache()
+    :ets.member(@cache, {:wav, file, source, :wet})
+  end
+
+  @doc """
+  Renders and caches the dry, in-room, and suggested-EQ variants up front so
+  later playback is instant. Safe to run from a background task.
+  """
+  @spec prepare(String.t(), String.t()) :: :ok | {:error, term()}
+  def prepare(file, source) do
+    with :ok <- validate(file, source),
+         {:ok, _} <- base_wav(file, source, :dry),
+         {:ok, _} <- base_wav(file, source, :wet),
+         {:ok, _} <- eq_wav(file, source, :suggested) do
+      :ok
+    end
+  end
+
+  @doc "The suggested EQ bands for `file` (`[%{center, gain_db, q}]`)."
+  @spec suggested_bands(String.t()) :: [map()]
+  def suggested_bands(file) do
+    path = Path.join(IR.dir(), file)
+
+    case Loader.load(path) do
+      {:ok, ir} -> ir |> Bands.analyze() |> EQ.suggest() |> Map.fetch!(:bands)
+      {:error, _} -> []
+    end
+  end
+
+  @doc "Encodes EQ bands into a compact `center:gain:q,...` string for URLs/cache keys."
+  @spec encode_eq([map()]) :: String.t()
+  def encode_eq(bands) do
+    bands
+    |> Enum.sort_by(& &1.center)
+    |> Enum.map_join(",", fn b -> "#{b.center}:#{trim_float(b.gain_db)}:#{trim_float(b.q)}" end)
+  end
+
+  @doc "Parses a `center:gain:q,...` string back into validated EQ bands."
+  @spec parse_eq(String.t() | nil) :: [map()]
+  def parse_eq(nil), do: []
+  def parse_eq(""), do: []
+
+  def parse_eq(string) do
+    string
+    |> String.split(",", trim: true)
+    |> Enum.flat_map(fn part ->
+      case String.split(part, ":") do
+        [c, g, q] ->
+          with {center, _} <- Integer.parse(c),
+               {gain, _} <- Float.parse(g),
+               {q_val, _} <- Float.parse(q) do
+            [%{center: center, gain_db: clamp(gain, -12.0, 12.0), q: clamp(q_val, 0.3, 8.0)}]
+          else
+            _ -> []
+          end
+
+        _ ->
+          []
+      end
+    end)
+  end
+
+  # ---- internals ----------------------------------------------------------
 
   defp validate(file, source) do
     cond do
@@ -63,87 +150,99 @@ defmodule AudioModeler.Auralize do
     end
   end
 
-  defp fetch(file, source) do
+  # Per-{file, source} base: cached tensors + shared normalization.
+  defp base(file, source) do
     init_cache()
 
-    case :ets.lookup(@cache, {file, source}) do
-      [{_, rendered}] ->
-        {:ok, rendered}
+    case :ets.lookup(@cache, {:base, file, source}) do
+      [{_, base}] ->
+        {:ok, base}
 
       [] ->
-        with {:ok, rendered} <- render(file, source) do
-          :ets.insert(@cache, {{file, source}, rendered})
-          {:ok, rendered}
+        with {:ok, base} <- compute_base(file, source) do
+          :ets.insert(@cache, {{:base, file, source}, base})
+          {:ok, base}
         end
     end
   end
 
-  defp render(file, source) do
-    path = Path.join(IR.dir(), file)
-
-    with {:ok, ir} <- Loader.load(path) do
+  defp compute_base(file, source) do
+    with {:ok, ir} <- Loader.load(Path.join(IR.dir(), file)) do
       sr = ir.sample_rate
       h = Loader.mono(ir)
-      dry = Synth.signal(source, sr)
+      dry = cached_dry(source, sr)
 
-      eq_bands = file |> eq_for(h, sr)
+      out_len = Nx.size(dry) + Nx.size(h) - 1
+      pad = next_pow2(out_len)
 
-      %{dry: dry_sig, wet: wet_sig, eq: eq_sig} = process(dry, h, eq_bands, sr)
+      ir_f = cached_ir_fft(file, h, pad)
+      dry_f = cached_dry_fft(source, dry, sr, pad)
+
+      wet_f = Nx.multiply(dry_f, ir_f)
+      wet = trim(Nx.real(Nx.ifft(wet_f)), out_len)
+
+      wet_peak = wet |> Nx.abs() |> Nx.reduce_max() |> Nx.to_number() |> max(1.0e-9)
 
       {:ok,
        %{
-         dry: WavEncoder.encode(dry_sig, sr),
-         wet: WavEncoder.encode(wet_sig, sr),
-         eq: WavEncoder.encode(eq_sig, sr)
+         sr: sr,
+         pad: pad,
+         out_len: out_len,
+         dry: dry,
+         dry_f: dry_f,
+         ir_f: ir_f,
+         wet: wet,
+         scale: 0.9 / wet_peak
        }}
     end
   end
 
-  defp eq_for(_file, h, sr) do
-    h
-    |> Bands.analyze(sr)
-    |> EQ.suggest()
-    |> Map.fetch!(:bands)
+  defp encode_base(base, :dry), do: WavEncoder.encode(normalize_alone(base.dry), base.sr)
+  defp encode_base(base, :wet), do: WavEncoder.encode(Nx.multiply(base.wet, base.scale), base.sr)
+
+  defp render_eq(base, []), do: encode_base(base, :wet)
+
+  defp render_eq(base, bands) do
+    gain = eq_gain(base.pad, base.sr, bands)
+    eq_wet_f = base.dry_f |> Nx.multiply(base.ir_f) |> Nx.multiply(gain)
+    eq_wet = trim(Nx.real(Nx.ifft(eq_wet_f)), base.out_len)
+    WavEncoder.encode(Nx.multiply(eq_wet, base.scale), base.sr)
   end
 
-  # FFT convolution of dry ⊛ ir, plus an EQ'd variant. Returns normalized
-  # dry/wet/eq signal tensors.
-  defp process(dry, ir, eq_bands, sr) do
-    nd = Nx.size(dry)
-    ni = Nx.size(ir)
-    out_len = nd + ni - 1
-    pad = next_pow2(out_len)
+  defp cached_dry(source, sr) do
+    cache_fetch({:dry, source, sr}, fn -> Synth.signal(source, sr) end)
+  end
 
-    dry_f = Nx.fft(pad_to(dry, pad))
-    ir_f = Nx.fft(pad_to(ir, pad))
+  defp cached_ir_fft(file, h, pad) do
+    cache_fetch({:ir_fft, file, pad}, fn -> Nx.fft(pad_to(h, pad)) end)
+  end
 
-    wet_f = Nx.multiply(dry_f, ir_f)
-    wet = trim(Nx.real(Nx.ifft(wet_f)), out_len)
+  defp cached_dry_fft(source, dry, sr, pad) do
+    cache_fetch({:dry_fft, source, sr, pad}, fn -> Nx.fft(pad_to(dry, pad)) end)
+  end
 
-    gain = eq_gain(pad, sr, eq_bands)
-    eq_dry_f = Nx.multiply(dry_f, gain)
-    eq_wet_f = Nx.multiply(eq_dry_f, ir_f)
-    eq_wet = trim(Nx.real(Nx.ifft(eq_wet_f)), out_len)
+  defp cache_fetch(key, fun) do
+    init_cache()
 
-    # Shared normalization for wet/eq so level differences stay audible.
-    wet_peak = wet |> Nx.abs() |> Nx.reduce_max() |> Nx.to_number() |> max(1.0e-9)
-    scale = 0.9 / wet_peak
+    case :ets.lookup(@cache, key) do
+      [{_, value}] ->
+        value
 
-    %{
-      dry: normalize_alone(dry),
-      wet: Nx.multiply(wet, scale),
-      eq: Nx.multiply(eq_wet, scale)
-    }
+      [] ->
+        value = fun.()
+        :ets.insert(@cache, {key, value})
+        value
+    end
   end
 
   # Linear EQ magnitude per FFT bin from the composite bell curve (Gaussian
   # bells in octaves, matching the Frequency page's displayed curve).
-  defp eq_gain(n, sample_rate, eq_bands) do
+  defp eq_gain(n, sample_rate, bands) do
     freqs = bin_freqs(n, sample_rate) |> Nx.add(1.0e-6)
     ln2 = :math.log(2)
 
     db =
-      Enum.reduce(eq_bands, Nx.broadcast(Nx.tensor(0.0, type: :f32), {n}), fn band, acc ->
+      Enum.reduce(bands, Nx.broadcast(Nx.tensor(0.0, type: :f32), {n}), fn band, acc ->
         ratio = Nx.divide(Nx.log(Nx.divide(freqs, band.center)), ln2)
         bw = 1.0 / band.q
         response = Nx.exp(Nx.divide(Nx.pow(ratio, 2), -2.0 * bw * bw))
@@ -173,4 +272,12 @@ defmodule AudioModeler.Auralize do
   end
 
   defp next_pow2(n), do: :math.pow(2, Float.ceil(:math.log2(n))) |> round()
+
+  defp clamp(v, lo, hi), do: v |> max(lo) |> min(hi)
+
+  defp trim_float(v) do
+    v
+    |> Float.round(2)
+    |> Float.to_string()
+  end
 end

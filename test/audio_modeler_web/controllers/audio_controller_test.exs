@@ -10,6 +10,13 @@ defmodule AudioModelerWeb.AudioControllerTest do
     assert <<"RIFF", _::binary>> = response(conn, 200)
   end
 
+  test "serves the EQ variant with a custom eq parameter", %{conn: conn} do
+    conn = get(conn, ~p"/audio?file=#{@ir}&source=clicks&variant=eq&eq=125:-6.0:1.4")
+
+    assert response_content_type(conn, :wav) =~ "audio/wav"
+    assert <<"RIFF", _::binary>> = response(conn, 200)
+  end
+
   test "returns 400 for an unknown variant", %{conn: conn} do
     conn = get(conn, ~p"/audio?file=#{@ir}&source=clicks&variant=bogus")
     assert response(conn, 400)
