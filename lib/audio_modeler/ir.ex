@@ -40,4 +40,19 @@ defmodule AudioModeler.IR do
       {:error, :not_found}
     end
   end
+
+  @doc """
+  Runs the frequency-domain analysis (octave bands, EQ advice, spectrogram) for
+  the IR with the given file `name`.
+  """
+  @spec analyze_frequency(String.t()) :: {:ok, map()} | {:error, term()}
+  def analyze_frequency(name) do
+    path = Path.join(dir(), name)
+
+    if File.exists?(path) do
+      Profile.analyze_frequency(path)
+    else
+      {:error, :not_found}
+    end
+  end
 end

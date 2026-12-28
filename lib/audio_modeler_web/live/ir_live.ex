@@ -8,22 +8,26 @@ defmodule AudioModelerWeb.IRLive do
 
   @impl true
   def mount(_params, _session, socket) do
-    files = IR.list()
-    selected = files |> List.first() |> then(&(&1 && &1.name))
-
     socket =
       socket
       |> assign(:page_title, "Room Analyzer")
-      |> assign(:files, files)
-      |> assign(:selected, selected)
-      |> load_profile(selected)
+      |> assign(:files, IR.list())
 
     {:ok, socket}
   end
 
   @impl true
+  def handle_params(params, _uri, socket) do
+    files = socket.assigns.files
+    default = files |> List.first() |> then(&(&1 && &1.name))
+    selected = Map.get(params, "file", default)
+
+    {:noreply, socket |> assign(:selected, selected) |> load_profile(selected)}
+  end
+
+  @impl true
   def handle_event("select", %{"name" => name}, socket) do
-    {:noreply, socket |> assign(:selected, name) |> load_profile(name)}
+    {:noreply, push_patch(socket, to: ir_path("/ir", name))}
   end
 
   defp load_profile(socket, nil), do: assign(socket, profile: nil, error: nil)
@@ -40,40 +44,17 @@ defmodule AudioModelerWeb.IRLive do
     ~H"""
     <Layouts.app flash={@flash}>
       <div class="mx-auto max-w-5xl">
-        <div class="mb-8">
+        <div class="mb-6">
           <h1 class="text-2xl font-bold tracking-tight">Room Acoustic Analyzer</h1>
           <p class="text-sm opacity-70 mt-1">
             Inspect the acoustic character of a room from its impulse response.
           </p>
         </div>
 
+        <.tabs active={:overview} selected={@selected} />
+
         <div class="grid grid-cols-1 lg:grid-cols-[18rem_1fr] gap-6">
-          <aside>
-            <h2 class="text-xs font-semibold uppercase tracking-wide opacity-60 mb-2">
-              Impulse Responses
-            </h2>
-            <ul id="ir-list" class="space-y-1">
-              <li :for={file <- @files}>
-                <button
-                  id={"ir-#{file.name}"}
-                  phx-click="select"
-                  phx-value-name={file.name}
-                  class={[
-                    "w-full text-left px-3 py-2 rounded-lg text-sm transition-colors",
-                    if(@selected == file.name,
-                      do: "bg-primary text-primary-content",
-                      else: "hover:bg-base-200"
-                    )
-                  ]}
-                >
-                  {file.name}
-                </button>
-              </li>
-              <li :if={@files == []} class="text-sm opacity-60 px-3 py-2">
-                No IR files found. Run <code phx-no-curly-interpolation>mix ir.fetch_sample</code>.
-              </li>
-            </ul>
-          </aside>
+          <.file_sidebar files={@files} selected={@selected} />
 
           <section>
             <div :if={@error} class="rounded-lg bg-error/10 text-error px-4 py-3 text-sm">
@@ -90,6 +71,13 @@ defmodule AudioModelerWeb.IRLive do
                 {Phoenix.HTML.raw(edc_svg(@profile.edc))}
               </.chart_card>
               <.interpretation notes={@profile.interpretation} />
+
+              <.link
+                navigate={ir_path("/ir/frequency", @selected)}
+                class="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline"
+              >
+                View frequency analysis & EQ suggestions <span aria-hidden="true">&rarr;</span>
+              </.link>
             </div>
           </section>
         </div>
@@ -116,52 +104,62 @@ defmodule AudioModelerWeb.IRLive do
 
   defp metric_grid(assigns) do
     ~H"""
-    <div class="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
-      <.metric
-        label="EDT"
-        value={reverb_value(@profile.reverb.edt)}
-        unit="s"
-        reliable={@profile.reverb.edt.reliable?}
-      />
-      <.metric
-        label="T20"
-        value={reverb_value(@profile.reverb.t20)}
-        unit="s"
-        reliable={@profile.reverb.t20.reliable?}
-      />
-      <.metric
-        label="T30"
-        value={reverb_value(@profile.reverb.t30)}
-        unit="s"
-        reliable={@profile.reverb.t30.reliable?}
-      />
-      <.metric label="C50" value={format_number(@profile.clarity.c50, 1)} unit="dB" />
-      <.metric label="C80" value={format_number(@profile.clarity.c80, 1)} unit="dB" />
-      <.metric label="Ts" value={format_number(@profile.clarity.ts * 1000, 1)} unit="ms" />
-    </div>
-    """
-  end
-
-  attr :label, :string, required: true
-  attr :value, :string, required: true
-  attr :unit, :string, default: ""
-  attr :reliable, :boolean, default: nil
-
-  defp metric(assigns) do
-    ~H"""
-    <div class="rounded-xl border border-base-300 bg-base-100 px-4 py-3">
-      <div class="flex items-center justify-between">
-        <span class="text-xs font-semibold uppercase tracking-wide opacity-60">{@label}</span>
-        <span
-          :if={@reliable == false}
-          title="Low confidence fit"
-          class="text-[10px] px-1.5 py-0.5 rounded bg-warning/20 text-warning"
-        >
-          low
-        </span>
+    <div class="space-y-5">
+      <div>
+        <div class="flex items-center gap-2 mb-2">
+          <h3 class="text-sm font-semibold">Reverberation</h3>
+          <span class="text-xs opacity-50">how long the room sustains sound</span>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <.metric_card
+            param="EDT"
+            value={reverb_value(@profile.reverb.edt)}
+            unit="s"
+            reliable={@profile.reverb.edt.reliable?}
+            descriptor={reverb_descriptor(@profile.reverb.edt)}
+          />
+          <.metric_card
+            param="T20"
+            value={reverb_value(@profile.reverb.t20)}
+            unit="s"
+            reliable={@profile.reverb.t20.reliable?}
+            descriptor={reverb_descriptor(@profile.reverb.t20)}
+          />
+          <.metric_card
+            param="T30"
+            value={reverb_value(@profile.reverb.t30)}
+            unit="s"
+            reliable={@profile.reverb.t30.reliable?}
+            descriptor={reverb_descriptor(@profile.reverb.t30)}
+          />
+        </div>
       </div>
-      <div class="mt-1 text-xl font-semibold tabular-nums">
-        {@value}<span class="text-xs font-normal opacity-50 ml-1">{@unit}</span>
+
+      <div>
+        <div class="flex items-center gap-2 mb-2">
+          <h3 class="text-sm font-semibold">Clarity &amp; Definition</h3>
+          <span class="text-xs opacity-50">how clear and direct the sound is</span>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <.metric_card
+            param="C50"
+            value={format_number(@profile.clarity.c50, 1)}
+            unit="dB"
+            descriptor={clarity_descriptor(@profile.clarity.c50, :speech)}
+          />
+          <.metric_card
+            param="C80"
+            value={format_number(@profile.clarity.c80, 1)}
+            unit="dB"
+            descriptor={clarity_descriptor(@profile.clarity.c80, :music)}
+          />
+          <.metric_card
+            param="Ts"
+            value={format_number(@profile.clarity.ts * 1000, 1)}
+            unit="ms"
+            descriptor={"Definition (D50) #{format_number(@profile.clarity.d50 * 100, 0)}% of energy in first 50 ms."}
+          />
+        </div>
       </div>
     </div>
     """
@@ -269,6 +267,34 @@ defmodule AudioModelerWeb.IRLive do
 
   defp reverb_value(%{seconds: nil}), do: "–"
   defp reverb_value(%{seconds: s}), do: format_number(s, 2)
+
+  defp reverb_descriptor(%{seconds: nil}), do: "Not enough decay range for a reliable fit."
+
+  defp reverb_descriptor(%{seconds: s}) do
+    cond do
+      s < 0.3 -> "Very dry — a well-damped space."
+      s < 0.6 -> "Short — good for speech."
+      s < 1.2 -> "Moderate — a lively room."
+      s < 2.0 -> "Long — reverberant, hall-like."
+      true -> "Very long — strongly echoic."
+    end
+  end
+
+  defp clarity_descriptor(c, :speech) do
+    cond do
+      c >= 2.0 -> "Clear, intelligible speech."
+      c >= -2.0 -> "Balanced speech clarity."
+      true -> "Muddy — speech may be hard to follow."
+    end
+  end
+
+  defp clarity_descriptor(c, :music) do
+    cond do
+      c >= 4.0 -> "Very defined, articulate music."
+      c >= 0.0 -> "Well-balanced music clarity."
+      true -> "Washed-out, blended music."
+    end
+  end
 
   defp format_number(nil, _), do: "–"
 

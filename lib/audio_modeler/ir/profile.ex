@@ -7,9 +7,12 @@ defmodule AudioModeler.IR.Profile do
   directly. This is the main entry point used by the LiveView.
   """
 
+  alias AudioModeler.IR.Bands
   alias AudioModeler.IR.Decay
+  alias AudioModeler.IR.EQ
   alias AudioModeler.IR.Loader
   alias AudioModeler.IR.Metrics
+  alias AudioModeler.IR.Spectrogram
 
   defstruct [
     :name,
@@ -55,6 +58,30 @@ defmodule AudioModeler.IR.Profile do
       }
 
       {:ok, profile}
+    end
+  end
+
+  @doc """
+  Builds the frequency-domain analysis from a WAV file path.
+
+  Returns `{:ok, map}` with `:name`, `:sample_rate`, octave `:bands`, the EQ
+  advisor output (`:eq`), and a `:spectrogram` heatmap.
+  """
+  @spec analyze_frequency(Path.t()) :: {:ok, map()} | {:error, term()}
+  def analyze_frequency(path) do
+    with {:ok, ir} <- Loader.load(path) do
+      h = Loader.mono(ir)
+      bands = Bands.analyze(h, ir.sample_rate)
+
+      {:ok,
+       %{
+         name: Path.basename(path),
+         sample_rate: ir.sample_rate,
+         nyquist: div(ir.sample_rate, 2),
+         bands: bands,
+         eq: EQ.suggest(bands),
+         spectrogram: Spectrogram.compute(h, ir.sample_rate)
+       }}
     end
   end
 

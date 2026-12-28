@@ -86,6 +86,7 @@ defmodule AudioModelerWeb do
       import Phoenix.HTML
       # Core UI components
       import AudioModelerWeb.CoreComponents
+      import AudioModelerWeb.IRComponents
 
       # Common modules used in templates
       alias Phoenix.LiveView.JS
