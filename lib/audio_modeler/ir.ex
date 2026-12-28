@@ -1,0 +1,43 @@
+defmodule AudioModeler.IR do
+  @moduledoc """
+  Context for working with the bundled impulse-response library.
+
+  IR files live under `priv/data/ir` and can be listed and analyzed through
+  this module. New samples can be fetched with the `mix ir.fetch_sample` task.
+  """
+
+  alias AudioModeler.IR.Profile
+
+  @doc "Absolute path to the bundled IR directory."
+  @spec dir() :: Path.t()
+  def dir do
+    Application.app_dir(:audio_modeler, "priv/data/ir")
+  end
+
+  @doc "Lists available IR files as `%{name: ..., path: ...}` maps, sorted by name."
+  @spec list() :: [%{name: String.t(), path: Path.t()}]
+  def list do
+    case File.ls(dir()) do
+      {:ok, files} ->
+        files
+        |> Enum.filter(&String.ends_with?(String.downcase(&1), ".wav"))
+        |> Enum.sort()
+        |> Enum.map(fn name -> %{name: name, path: Path.join(dir(), name)} end)
+
+      {:error, _} ->
+        []
+    end
+  end
+
+  @doc "Analyzes the IR with the given file `name` from the library."
+  @spec analyze(String.t()) :: {:ok, Profile.t()} | {:error, term()}
+  def analyze(name) do
+    path = Path.join(dir(), name)
+
+    if File.exists?(path) do
+      Profile.analyze(path)
+    else
+      {:error, :not_found}
+    end
+  end
+end
