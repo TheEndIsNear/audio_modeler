@@ -24,6 +24,11 @@ defmodule AudioModelerWeb.IRComponents do
         to={ir_path("/ir/frequency", @selected)}
         active={@active == :frequency}
       />
+      <.tab_link
+        label="Auralize"
+        to={ir_path("/ir/auralize", @selected)}
+        active={@active == :auralize}
+      />
     </nav>
     """
   end

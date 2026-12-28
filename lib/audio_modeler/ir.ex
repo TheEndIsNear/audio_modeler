@@ -55,4 +55,19 @@ defmodule AudioModeler.IR do
       {:error, :not_found}
     end
   end
+
+  @doc "Returns just the suggested EQ (bands + summary) for the IR `name`."
+  @spec eq(String.t()) :: {:ok, map()} | {:error, term()}
+  def eq(name) do
+    path = Path.join(dir(), name)
+
+    if File.exists?(path) do
+      with {:ok, ir} <- AudioModeler.IR.Loader.load(path) do
+        bands = AudioModeler.IR.Bands.analyze(ir)
+        {:ok, AudioModeler.IR.EQ.suggest(bands)}
+      end
+    else
+      {:error, :not_found}
+    end
+  end
 end

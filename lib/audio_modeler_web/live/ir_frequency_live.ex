@@ -67,12 +67,20 @@ defmodule AudioModelerWeb.IRFrequencyLive do
               <.eq_panel eq={@analysis.eq} />
               <.heatmap spectrogram={@analysis.spectrogram} nyquist={@analysis.nyquist} />
 
-              <.link
-                navigate={ir_path("/ir", @selected)}
-                class="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline"
-              >
-                <span aria-hidden="true">&larr;</span> Back to overview
-              </.link>
+              <div class="flex items-center justify-between">
+                <.link
+                  navigate={ir_path("/ir", @selected)}
+                  class="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline"
+                >
+                  <span aria-hidden="true">&larr;</span> Back to overview
+                </.link>
+                <.link
+                  navigate={ir_path("/ir/auralize", @selected)}
+                  class="inline-flex items-center gap-1 text-sm font-medium text-primary hover:underline"
+                >
+                  Hear it: auralize this room <span aria-hidden="true">&rarr;</span>
+                </.link>
+              </div>
             </div>
           </section>
         </div>

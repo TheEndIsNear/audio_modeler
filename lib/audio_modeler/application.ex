@@ -7,6 +7,8 @@ defmodule AudioModeler.Application do
 
   @impl true
   def start(_type, _args) do
+    AudioModeler.Auralize.init_cache()
+
     children = [
       AudioModelerWeb.Telemetry,
       {DNSCluster, query: Application.get_env(:audio_modeler, :dns_cluster_query) || :ignore},
