@@ -349,6 +349,8 @@ defmodule AudioModelerWeb.IRAuralizeLive do
                 frequencies={@frequencies}
               />
 
+              <.live_mic file={@selected} spec_json={live_spec_json(@eq_bands, @hpf, @lpf)} />
+
               <p class="text-[11px] opacity-50 leading-snug">
                 Audio is rendered on the server by convolving the dry source with the impulse
                 response; the EQ is applied to the source before it enters the room. Adjust the EQ,
@@ -372,6 +374,61 @@ defmodule AudioModelerWeb.IRAuralizeLive do
         <div class="flex items-center gap-2 text-sm opacity-60">
           <.icon name="hero-arrow-path" class="size-4 animate-spin" /> Rendering…
         </div>
+      </div>
+    </div>
+    """
+  end
+
+  attr :file, :string, required: true
+  attr :spec_json, :string, required: true
+
+  defp live_mic(assigns) do
+    ~H"""
+    <div
+      id="live-mic"
+      phx-hook="LiveAuralize"
+      data-ir={~p"/audio/ir?file=#{@file}"}
+      data-eq={@spec_json}
+      class="rounded-xl border border-base-300 bg-base-100 p-4"
+    >
+      <div class="flex items-center gap-2 mb-1">
+        <.icon name="hero-microphone" class="size-4 opacity-60" />
+        <h3 class="text-sm font-semibold">Live input (microphone)</h3>
+      </div>
+      <p class="text-xs opacity-60 mb-3">
+        Speak or play into your mic and hear it in this room in real time, with your EQ applied
+        before the room. All processing runs in your browser.
+      </p>
+
+      <div class="flex flex-wrap items-center gap-3">
+        <button
+          type="button"
+          data-role="start"
+          class="rounded-lg bg-primary px-3 py-1.5 text-sm font-medium text-primary-content hover:opacity-90"
+        >
+          Start mic
+        </button>
+        <button
+          type="button"
+          data-role="stop"
+          class="hidden rounded-lg border border-base-300 px-3 py-1.5 text-sm hover:bg-base-200"
+        >
+          Stop
+        </button>
+
+        <label class="flex items-center gap-2 text-xs opacity-70">
+          Output
+          <input type="range" data-role="gain" min="0" max="1.5" step="0.01" value="1" class="w-28" />
+        </label>
+
+        <span data-role="status" class="text-xs opacity-60">idle</span>
+      </div>
+
+      <div class="mt-3 flex items-start gap-2 rounded-lg bg-warning/10 text-warning px-3 py-2 text-xs">
+        <.icon name="hero-exclamation-triangle" class="size-4 mt-0.5 shrink-0" />
+        <span>
+          Use headphones. Routing the processed mic to your speakers will feed back and howl.
+        </span>
       </div>
     </div>
     """
@@ -859,6 +916,21 @@ defmodule AudioModelerWeb.IRAuralizeLive do
       hpf: if(hpf.on, do: hpf.freq),
       lpf: if(lpf.on, do: lpf.freq)
     }
+  end
+
+  # Compact JSON of the active EQ for the browser's Web Audio graph: only
+  # enabled bands, no bypassed ones, with the on/off field dropped.
+  defp live_spec_json(eq_bands, hpf, lpf) do
+    bands =
+      eq_bands
+      |> Enum.filter(& &1.on)
+      |> Enum.map(&%{center: &1.center, gain_db: &1.gain_db, q: &1.q})
+
+    Jason.encode!(%{
+      bands: bands,
+      hpf: if(hpf.on, do: hpf.freq),
+      lpf: if(lpf.on, do: lpf.freq)
+    })
   end
 
   defp audio_src(file, source, variant, _eq_bands) do

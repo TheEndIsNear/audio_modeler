@@ -35,3 +35,5 @@ audio_modeler-*.tar
 npm-debug.log
 /assets/node_modules/
 
+# Ingore the DETs cache files
+/priv/data/cache

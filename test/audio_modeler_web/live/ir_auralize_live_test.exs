@@ -92,4 +92,15 @@ defmodule AudioModelerWeb.IRAuralizeLiveTest do
     view |> element("#reset-eq") |> render_click()
     assert has_element?(view, "#auralize")
   end
+
+  test "renders the live mic hook with the IR and live EQ attributes", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/ir/auralize?file=#{@ir}")
+
+    assert has_element?(view, "#live-mic[phx-hook=\"LiveAuralize\"]")
+    assert has_element?(view, "#live-mic[data-ir*=\"/audio/ir\"]")
+
+    # Enabling the high-pass filter is reflected in the live EQ JSON.
+    view |> element("#toggle-toggle_hpf") |> render_click()
+    assert render(view) =~ ~r/data-eq="[^"]*hpf/
+  end
 end
