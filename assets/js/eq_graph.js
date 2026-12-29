@@ -38,22 +38,25 @@ const EqGraph = {
     if (this.frame) cancelAnimationFrame(this.frame)
   },
 
-  // Map client coordinates into SVG user space, then into {freq, gain}.
-  toValues(clientX, clientY) {
+  // Map client coordinates into SVG user space.
+  clientToSvg(clientX, clientY) {
     const svg = this.el.querySelector("svg")
     const pt = svg.createSVGPoint()
     pt.x = clientX
     pt.y = clientY
-    const p = pt.matrixTransform(svg.getScreenCTM().inverse())
+    return pt.matrixTransform(svg.getScreenCTM().inverse())
+  },
 
+  // Map a point in SVG user space into {freq, gain}.
+  svgToValues(x, y) {
     const {w, h, padl, padb, range} = this.geo
     const plotW = w - padl
     const plotH = h - padb
     const mid = plotH / 2
 
-    const lf = FMIN + ((p.x - padl) / plotW) * (FMAX - FMIN)
+    const lf = FMIN + ((x - padl) / plotW) * (FMAX - FMIN)
     const freq = clamp(Math.pow(10, lf), 20, 20000)
-    const gain = clamp(((mid - p.y) / (mid - 12)) * range, -12, 12)
+    const gain = clamp(((mid - y) / (mid - 12)) * range, -12, 12)
     return {freq, gain}
   },
 
@@ -64,9 +67,18 @@ const EqGraph = {
     this.active = node.dataset.id
     node.style.cursor = "grabbing"
     this.activeNode = node
+
+    // Offset between the node's current center and the grab point, so the node
+    // stays fixed under the cursor instead of snapping to the click position.
+    const dot = node.querySelector("circle")
+    const grab = this.clientToSvg(e.clientX, e.clientY)
+    this.offset = {
+      x: +dot.getAttribute("cx") - grab.x,
+      y: +dot.getAttribute("cy") - grab.y,
+    }
+
     window.addEventListener("pointermove", this.onMove)
     window.addEventListener("pointerup", this.onUp)
-    this.push(e)
   },
 
   onMove(e) {
@@ -76,6 +88,7 @@ const EqGraph = {
 
   onUp() {
     this.active = null
+    this.offset = null
     if (this.activeNode) this.activeNode.style.cursor = "grab"
     this.activeNode = null
     window.removeEventListener("pointermove", this.onMove)
@@ -84,7 +97,9 @@ const EqGraph = {
 
   // Throttle to one push per animation frame so fast drags don't flood.
   push(e) {
-    this.pending = {id: this.active, ...this.toValues(e.clientX, e.clientY)}
+    const svg = this.clientToSvg(e.clientX, e.clientY)
+    const off = this.offset || {x: 0, y: 0}
+    this.pending = {id: this.active, ...this.svgToValues(svg.x + off.x, svg.y + off.y)}
     if (this.frame) return
     this.frame = requestAnimationFrame(() => {
       this.frame = null
