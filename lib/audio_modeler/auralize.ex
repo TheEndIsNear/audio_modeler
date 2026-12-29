@@ -25,7 +25,7 @@ defmodule AudioModeler.Auralize do
   audible and fair in an A/B comparison.
   """
 
-  alias AudioModeler.Auralize.Synth
+  alias AudioModeler.Auralize.Source
   alias AudioModeler.Biquad
   alias AudioModeler.IR
   alias AudioModeler.IR.Bands
@@ -219,7 +219,7 @@ defmodule AudioModeler.Auralize do
   defp validate(file, source) do
     cond do
       not Enum.any?(IR.list(), &(&1.name == file)) -> {:error, :unknown_file}
-      not Synth.valid?(source) -> {:error, :unknown_source}
+      not Source.valid?(source) -> {:error, :unknown_source}
       true -> :ok
     end
   end
@@ -288,7 +288,7 @@ defmodule AudioModeler.Auralize do
   end
 
   defp cached_dry(source, sr) do
-    cache_fetch({:dry, source, sr}, fn -> Synth.signal(source, sr) end)
+    cache_fetch({:dry, source, sr}, fn -> Source.signal(source, sr) end)
   end
 
   defp cached_ir_fft(file, h, pad) do

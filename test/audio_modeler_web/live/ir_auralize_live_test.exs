@@ -20,6 +20,7 @@ defmodule AudioModelerWeb.IRAuralizeLiveTest do
     assert has_element?(view, "#auralize")
     assert has_element?(view, "#source-clicks")
     assert has_element?(view, "#source-groove")
+    assert has_element?(view, "#source-upload-form")
     assert has_element?(view, "#reset-eq")
     assert has_element?(view, "#toggle-toggle_hpf")
     assert has_element?(view, "#toggle-toggle_lpf")

@@ -6,7 +6,7 @@ defmodule AudioModelerWeb.IRAuralizeLive do
   use AudioModelerWeb, :live_view
 
   alias AudioModeler.Auralize
-  alias AudioModeler.Auralize.Synth
+  alias AudioModeler.Auralize.Source
   alias AudioModeler.IR
 
   @eq_frequencies [
@@ -47,7 +47,7 @@ defmodule AudioModelerWeb.IRAuralizeLive do
       socket
       |> assign(:page_title, "Auralize")
       |> assign(:files, IR.list())
-      |> assign(:sources, Synth.sources())
+      |> assign(:sources, Source.all())
       |> assign(:source, "clicks")
       |> assign(:frequencies, @eq_frequencies)
       |> assign(:eq_bands, [])
@@ -58,6 +58,11 @@ defmodule AudioModelerWeb.IRAuralizeLive do
       |> assign(:eq_summary, nil)
       |> assign(:rendering, false)
       |> assign(:rendering_key, nil)
+      |> allow_upload(:source,
+        accept: ~w(.wav),
+        max_entries: 1,
+        max_file_size: 100_000_000
+      )
 
     {:ok, socket}
   end
@@ -81,8 +86,41 @@ defmodule AudioModelerWeb.IRAuralizeLive do
   end
 
   def handle_event("source", %{"id" => id}, socket) do
-    socket = if Synth.valid?(id), do: assign(socket, :source, id), else: socket
+    socket = if Source.valid?(id), do: assign(socket, :source, id), else: socket
     {:noreply, warm(socket)}
+  end
+
+  def handle_event("validate_source", _params, socket) do
+    {:noreply, socket}
+  end
+
+  def handle_event("cancel_source", %{"ref" => ref}, socket) do
+    {:noreply, cancel_upload(socket, :source, ref)}
+  end
+
+  def handle_event("upload_source", _params, socket) do
+    results =
+      consume_uploaded_entries(socket, :source, fn %{path: path}, entry ->
+        {:ok, Source.import_file(path, entry.client_name)}
+      end)
+
+    socket =
+      case results do
+        [{:ok, id}] ->
+          socket
+          |> assign(:sources, Source.all())
+          |> assign(:source, id)
+          |> put_flash(:info, "Imported dry source.")
+          |> warm()
+
+        [{:error, reason}] ->
+          put_flash(socket, :error, "Could not import audio: #{inspect(reason)}")
+
+        _ ->
+          socket
+      end
+
+    {:noreply, socket}
   end
 
   def handle_event("set_gain", %{"id" => id, "value" => v}, socket) do
@@ -271,7 +309,7 @@ defmodule AudioModelerWeb.IRAuralizeLive do
             </div>
 
             <div :if={@selected} id="auralize" class="space-y-6">
-              <.source_picker sources={@sources} source={@source} />
+              <.source_picker sources={@sources} source={@source} uploads={@uploads} />
 
               <%= if @rendering do %>
                 <.rendering_state />
@@ -341,6 +379,7 @@ defmodule AudioModelerWeb.IRAuralizeLive do
 
   attr :sources, :list, required: true
   attr :source, :string, required: true
+  attr :uploads, :map, required: true
 
   defp source_picker(assigns) do
     ~H"""
@@ -349,7 +388,7 @@ defmodule AudioModelerWeb.IRAuralizeLive do
       <div class="flex flex-wrap gap-2">
         <button
           :for={s <- @sources}
-          id={"source-#{s.id}"}
+          id={"source-#{slug(s.id)}"}
           phx-click="source"
           phx-value-id={s.id}
           class={[
@@ -363,10 +402,54 @@ defmodule AudioModelerWeb.IRAuralizeLive do
           <div class="text-sm font-medium">{s.name}</div>
           <div class="text-[11px] opacity-60">{s.desc}</div>
         </button>
+
+        <form
+          id="source-upload-form"
+          phx-submit="upload_source"
+          phx-change="validate_source"
+          class="flex items-center"
+        >
+          <label
+            phx-drop-target={@uploads.source.ref}
+            class="flex items-center gap-2 px-3 py-2 rounded-lg border border-dashed border-base-300 cursor-pointer hover:bg-base-200 transition-colors"
+            title="Upload a WAV to play through the room"
+          >
+            <.icon name="hero-arrow-up-tray" class="size-4 opacity-60" />
+            <span class="text-xs opacity-70">Upload audio</span>
+            <.live_file_input upload={@uploads.source} class="sr-only" />
+          </label>
+
+          <div :for={entry <- @uploads.source.entries} class="ml-2 flex items-center gap-2">
+            <button
+              type="submit"
+              class="text-xs rounded-lg bg-primary px-2.5 py-1.5 font-medium text-primary-content hover:opacity-90"
+            >
+              Import “{entry.client_name}”
+            </button>
+            <button
+              type="button"
+              phx-click="cancel_source"
+              phx-value-ref={entry.ref}
+              class="opacity-50 hover:opacity-100"
+              aria-label="Cancel upload"
+            >
+              <.icon name="hero-x-mark" class="size-4" />
+            </button>
+          </div>
+        </form>
       </div>
+
+      <p :for={err <- upload_errors(@uploads.source)} class="mt-2 text-xs text-error">
+        {source_upload_error(err)}
+      </p>
     </div>
     """
   end
+
+  defp source_upload_error(:too_large), do: "File is too large."
+  defp source_upload_error(:not_accepted), do: "Only .wav files are accepted."
+  defp source_upload_error(:too_many_files), do: "Only one file at a time."
+  defp source_upload_error(other), do: to_string(other)
 
   attr :title, :string, required: true
   attr :subtitle, :string, required: true
