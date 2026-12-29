@@ -22,6 +22,7 @@ defmodule AudioModelerWeb.Router do
     live "/ir/frequency", IRFrequencyLive, :index
     live "/ir/auralize", IRAuralizeLive, :index
     get "/audio", AudioController, :show
+    get "/audio/ir", AudioController, :ir
   end
 
   # Other scopes may use custom stacks.

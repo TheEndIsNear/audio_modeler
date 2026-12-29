@@ -95,6 +95,30 @@ defmodule AudioModeler.Auralize do
   end
 
   @doc """
+  Mono WAV of the raw impulse response `file`.
+
+  This is the exact signal the analysis uses (the W channel for B-format,
+  otherwise a channel average), so it can be auditioned on the overview page and
+  loaded into the browser's `ConvolverNode` for live auralization.
+  """
+  @spec ir_wav(String.t()) :: {:ok, binary()} | {:error, term()}
+  def ir_wav(file) do
+    if Enum.any?(IR.list(), &(&1.name == file)) do
+      init_cache()
+
+      wav =
+        cache_fetch({:ir_wav, file}, fn ->
+          {:ok, loaded} = Loader.load(Path.join(IR.dir(), file))
+          WavEncoder.encode(Loader.mono(loaded), loaded.sample_rate)
+        end)
+
+      {:ok, wav}
+    else
+      {:error, :unknown_file}
+    end
+  end
+
+  @doc """
   Renders and caches the dry, in-room, and suggested-EQ variants up front so
   later playback is instant. Safe to run from a background task.
   """

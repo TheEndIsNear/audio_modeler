@@ -8,6 +8,8 @@ defmodule AudioModelerWeb.IRLiveTest do
 
     assert has_element?(view, "#profile")
     assert has_element?(view, "#ir-list")
+    assert has_element?(view, "#ir-upload-form")
+    assert has_element?(view, "audio[src*='/audio/ir']")
     # tooltip glossary is present for a reverberation parameter
     assert render(view) =~ "Early Decay Time"
   end

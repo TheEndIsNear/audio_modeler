@@ -104,6 +104,7 @@ defmodule AudioModelerWeb.IRLive do
             <div :if={@profile} id="profile" class="space-y-6">
               <.metadata profile={@profile} />
               <.metric_grid profile={@profile} />
+              <.ir_player file={@selected} />
               <.chart_card title="Impulse Response" subtitle="amplitude over time">
                 {Phoenix.HTML.raw(waveform_svg(@profile.waveform))}
               </.chart_card>
@@ -189,6 +190,29 @@ defmodule AudioModelerWeb.IRLive do
   defp upload_error_label(:not_accepted), do: "Only .wav files are accepted."
   defp upload_error_label(:too_many_files), do: "Only one file at a time."
   defp upload_error_label(other), do: to_string(other)
+
+  attr :file, :string, required: true
+
+  defp ir_player(assigns) do
+    ~H"""
+    <div class="rounded-xl border border-base-300 bg-base-100 p-4">
+      <div class="flex items-center gap-2 mb-1">
+        <.icon name="hero-speaker-wave" class="size-4 opacity-60" />
+        <h3 class="text-sm font-semibold">Listen to the impulse response</h3>
+      </div>
+      <p class="text-xs opacity-60 mb-3">
+        The raw room response (mono) — usually a sharp crack or sweep followed by the room's decay tail.
+      </p>
+      <audio
+        id={"ir-audio-#{slug(@file)}"}
+        controls
+        preload="none"
+        src={~p"/audio/ir?file=#{@file}"}
+        class="w-full"
+      />
+    </div>
+    """
+  end
 
   attr :profile, :map, required: true
 

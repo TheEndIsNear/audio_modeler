@@ -22,6 +22,10 @@ defmodule AudioModelerWeb.AudioController do
 
   def show(conn, _params), do: send_resp(conn, 400, "missing parameters")
 
+  @doc "Serves the raw impulse response as a mono WAV for playback and live convolution."
+  def ir(conn, %{"file" => file}), do: send_wav(conn, Auralize.ir_wav(file))
+  def ir(conn, _params), do: send_resp(conn, 400, "missing parameters")
+
   defp eq_spec(file, params) do
     bands =
       case Map.get(params, "eq") do
