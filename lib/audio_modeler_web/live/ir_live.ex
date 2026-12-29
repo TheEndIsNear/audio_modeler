@@ -12,6 +12,11 @@ defmodule AudioModelerWeb.IRLive do
       socket
       |> assign(:page_title, "Room Analyzer")
       |> assign(:files, IR.list())
+      |> allow_upload(:ir,
+        accept: ~w(.wav),
+        max_entries: 1,
+        max_file_size: 300_000_000
+      )
 
     {:ok, socket}
   end
@@ -28,6 +33,38 @@ defmodule AudioModelerWeb.IRLive do
   @impl true
   def handle_event("select", %{"name" => name}, socket) do
     {:noreply, push_patch(socket, to: ir_path("/ir", name))}
+  end
+
+  def handle_event("validate_ir", _params, socket) do
+    {:noreply, socket}
+  end
+
+  def handle_event("cancel_ir", %{"ref" => ref}, socket) do
+    {:noreply, cancel_upload(socket, :ir, ref)}
+  end
+
+  def handle_event("upload_ir", _params, socket) do
+    results =
+      consume_uploaded_entries(socket, :ir, fn %{path: path}, entry ->
+        {:ok, IR.import_file(path, entry.client_name)}
+      end)
+
+    socket =
+      case results do
+        [{:ok, name}] ->
+          socket
+          |> assign(:files, IR.list())
+          |> put_flash(:info, "Imported #{name}.")
+          |> push_patch(to: ir_path("/ir", name))
+
+        [{:error, reason}] ->
+          put_flash(socket, :error, "Could not import file: #{inspect(reason)}")
+
+        _ ->
+          socket
+      end
+
+    {:noreply, socket}
   end
 
   defp load_profile(socket, nil), do: assign(socket, profile: nil, error: nil)
@@ -54,7 +91,10 @@ defmodule AudioModelerWeb.IRLive do
         <.tabs active={:overview} selected={@selected} />
 
         <div class="grid grid-cols-1 lg:grid-cols-[18rem_1fr] gap-6">
-          <.file_sidebar files={@files} selected={@selected} />
+          <div class="space-y-4">
+            <.file_sidebar files={@files} selected={@selected} />
+            <.ir_uploader uploads={@uploads} />
+          </div>
 
           <section>
             <div :if={@error} class="rounded-lg bg-error/10 text-error px-4 py-3 text-sm">
@@ -85,6 +125,70 @@ defmodule AudioModelerWeb.IRLive do
     </Layouts.app>
     """
   end
+
+  attr :uploads, :map, required: true
+
+  defp ir_uploader(assigns) do
+    ~H"""
+    <form
+      id="ir-upload-form"
+      phx-submit="upload_ir"
+      phx-change="validate_ir"
+      class="rounded-xl border border-base-300 bg-base-100 p-3"
+    >
+      <h2 class="text-xs font-semibold uppercase tracking-wide opacity-60 mb-2">
+        Add a room
+      </h2>
+
+      <label
+        phx-drop-target={@uploads.ir.ref}
+        class="flex flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-base-300 px-3 py-4 text-center cursor-pointer hover:bg-base-200 transition-colors"
+      >
+        <.icon name="hero-arrow-up-tray" class="size-5 opacity-60" />
+        <span class="text-xs opacity-70">Drop a WAV impulse response or click to browse</span>
+        <.live_file_input upload={@uploads.ir} class="sr-only" />
+      </label>
+
+      <div :for={entry <- @uploads.ir.entries} class="mt-3 text-xs">
+        <div class="flex items-center justify-between gap-2">
+          <span class="truncate">{entry.client_name}</span>
+          <button
+            type="button"
+            phx-click="cancel_ir"
+            phx-value-ref={entry.ref}
+            class="opacity-50 hover:opacity-100"
+            aria-label="Cancel upload"
+          >
+            <.icon name="hero-x-mark" class="size-4" />
+          </button>
+        </div>
+        <div class="mt-1 h-1.5 w-full rounded-full bg-base-200 overflow-hidden">
+          <div class="h-full bg-primary transition-all" style={"width: #{entry.progress}%"} />
+        </div>
+        <p :for={err <- upload_errors(@uploads.ir, entry)} class="mt-1 text-error">
+          {upload_error_label(err)}
+        </p>
+      </div>
+
+      <p :for={err <- upload_errors(@uploads.ir)} class="mt-2 text-xs text-error">
+        {upload_error_label(err)}
+      </p>
+
+      <button
+        :if={@uploads.ir.entries != []}
+        type="submit"
+        class="mt-3 w-full rounded-lg bg-primary px-3 py-1.5 text-sm font-medium text-primary-content hover:opacity-90"
+      >
+        Import
+      </button>
+    </form>
+    """
+  end
+
+  defp upload_error_label(:too_large), do: "File is too large."
+  defp upload_error_label(:not_accepted), do: "Only .wav files are accepted."
+  defp upload_error_label(:too_many_files), do: "Only one file at a time."
+  defp upload_error_label(other), do: to_string(other)
 
   attr :profile, :map, required: true
 
