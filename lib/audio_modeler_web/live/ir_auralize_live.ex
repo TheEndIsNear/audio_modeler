@@ -965,9 +965,13 @@ defmodule AudioModelerWeb.IRAuralizeLive do
 
   defp clamp(v, lo, hi), do: v |> max(lo) |> min(hi)
 
-  defp to_int(s), do: String.to_integer(s)
+  defp to_int(i) when is_integer(i), do: i
+  defp to_int(f) when is_float(f), do: round(f)
+  defp to_int(s) when is_binary(s), do: String.to_integer(s)
 
-  defp to_float(s) do
+  defp to_float(n) when is_number(n), do: n * 1.0
+
+  defp to_float(s) when is_binary(s) do
     case Float.parse(s) do
       {f, _} -> f
       :error -> 0.0

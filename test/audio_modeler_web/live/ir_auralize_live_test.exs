@@ -71,7 +71,8 @@ defmodule AudioModelerWeb.IRAuralizeLiveTest do
              |> render()
              |> then(&Regex.run(~r/phx-value-id="(\d+)"/, &1, capture: :all_but_first))
 
-    render_hook(view, "drag_band", %{"id" => id, "center" => "2000", "gain" => "5.0"})
+    # The JS hook sends numeric JSON (not strings) for center/gain.
+    render_hook(view, "drag_band", %{"id" => id, "center" => 2000, "gain" => -3.55})
 
     assert has_element?(view, "[data-center=\"2000\"]")
     refute has_element?(view, "[data-center=\"8000\"]")
