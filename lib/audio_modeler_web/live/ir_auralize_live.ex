@@ -52,6 +52,7 @@ defmodule AudioModelerWeb.IRAuralizeLive do
       |> assign(:frequencies, @eq_frequencies)
       |> assign(:eq_bands, [])
       |> assign(:suggested, [])
+      |> assign(:band_seq, 0)
       |> assign(:hpf, %{on: false, freq: 80.0})
       |> assign(:lpf, %{on: false, freq: 16_000.0})
       |> assign(:eq_summary, nil)
@@ -84,28 +85,49 @@ defmodule AudioModelerWeb.IRAuralizeLive do
     {:noreply, warm(socket)}
   end
 
-  def handle_event("set_gain", %{"center" => c, "value" => v}, socket) do
-    {:noreply, update_band(socket, to_int(c), :gain_db, to_float(v), -12.0, 12.0)}
+  def handle_event("set_gain", %{"id" => id, "value" => v}, socket) do
+    {:noreply, update_band(socket, to_int(id), :gain_db, to_float(v), -12.0, 12.0)}
   end
 
-  def handle_event("set_q", %{"center" => c, "value" => v}, socket) do
-    {:noreply, update_band(socket, to_int(c), :q, to_float(v), 0.3, 8.0)}
+  def handle_event("set_q", %{"id" => id, "value" => v}, socket) do
+    {:noreply, update_band(socket, to_int(id), :q, to_float(v), 0.3, 8.0)}
   end
 
-  def handle_event("toggle_band", %{"center" => c}, socket) do
-    center = to_int(c)
+  # Live drag of a band node on the graph: vertical sets gain, horizontal the
+  # center frequency.
+  def handle_event("drag_band", %{"id" => id, "gain" => g, "center" => c}, socket) do
+    id = to_int(id)
 
     bands =
       Enum.map(socket.assigns.eq_bands, fn band ->
-        if band.center == center, do: %{band | on: not band.on}, else: band
+        if band.id == id do
+          %{
+            band
+            | gain_db: clamp(to_float(g), -12.0, 12.0),
+              center: round(clamp(to_float(c), 20.0, 20_000.0))
+          }
+        else
+          band
+        end
       end)
 
     {:noreply, assign(socket, :eq_bands, bands)}
   end
 
-  def handle_event("remove_band", %{"center" => c}, socket) do
-    center = to_int(c)
-    bands = Enum.reject(socket.assigns.eq_bands, &(&1.center == center))
+  def handle_event("toggle_band", %{"id" => id}, socket) do
+    id = to_int(id)
+
+    bands =
+      Enum.map(socket.assigns.eq_bands, fn band ->
+        if band.id == id, do: %{band | on: not band.on}, else: band
+      end)
+
+    {:noreply, assign(socket, :eq_bands, bands)}
+  end
+
+  def handle_event("remove_band", %{"id" => id}, socket) do
+    id = to_int(id)
+    bands = Enum.reject(socket.assigns.eq_bands, &(&1.id == id))
     {:noreply, assign(socket, :eq_bands, bands)}
   end
 
@@ -113,16 +135,17 @@ defmodule AudioModelerWeb.IRAuralizeLive do
 
   def handle_event("add_band", %{"center" => c}, socket) do
     center = to_int(c)
+    id = socket.assigns.band_seq + 1
 
     bands =
       if Enum.any?(socket.assigns.eq_bands, &(&1.center == center)) do
         socket.assigns.eq_bands
       else
-        [%{center: center, gain_db: -3.0, q: 1.4, on: true} | socket.assigns.eq_bands]
+        [%{id: id, center: center, gain_db: -3.0, q: 1.4, on: true} | socket.assigns.eq_bands]
         |> Enum.sort_by(& &1.center)
       end
 
-    {:noreply, assign(socket, :eq_bands, bands)}
+    {:noreply, assign(socket, eq_bands: bands, band_seq: id)}
   end
 
   def handle_event("reset_eq", _params, socket) do
@@ -166,22 +189,34 @@ defmodule AudioModelerWeb.IRAuralizeLive do
   end
 
   defp load_eq(socket, nil),
-    do: assign(socket, eq_bands: [], suggested: [], eq_summary: nil, error: nil)
+    do: assign(socket, eq_bands: [], suggested: [], band_seq: 0, eq_summary: nil, error: nil)
 
   defp load_eq(socket, name) do
     case IR.eq(name) do
       {:ok, eq} ->
-        bands = Enum.map(eq.bands, &Map.put(Map.take(&1, [:center, :gain_db, :q]), :on, true))
+        bands =
+          eq.bands
+          |> Enum.with_index(1)
+          |> Enum.map(fn {b, i} ->
+            b |> Map.take([:center, :gain_db, :q]) |> Map.merge(%{id: i, on: true})
+          end)
 
         assign(socket,
           eq_bands: bands,
           suggested: bands,
+          band_seq: length(bands),
           eq_summary: eq.summary,
           error: nil
         )
 
       {:error, reason} ->
-        assign(socket, eq_bands: [], suggested: [], eq_summary: nil, error: inspect(reason))
+        assign(socket,
+          eq_bands: [],
+          suggested: [],
+          band_seq: 0,
+          eq_summary: nil,
+          error: inspect(reason)
+        )
     end
   end
 
@@ -202,10 +237,10 @@ defmodule AudioModelerWeb.IRAuralizeLive do
     end
   end
 
-  defp update_band(socket, center, field, value, lo, hi) do
+  defp update_band(socket, id, field, value, lo, hi) do
     bands =
       Enum.map(socket.assigns.eq_bands, fn band ->
-        if band.center == center,
+        if band.id == id,
           do: Map.put(band, field, clamp(value, lo, hi)),
           else: band
       end)
@@ -462,6 +497,7 @@ defmodule AudioModelerWeb.IRAuralizeLive do
       assigns
       |> assign(:available, available)
       |> assign(:spec, spec)
+      |> assign(:geo, eq_geometry())
 
     ~H"""
     <div class="rounded-xl border border-base-300 bg-base-100 p-4">
@@ -477,9 +513,21 @@ defmodule AudioModelerWeb.IRAuralizeLive do
       </div>
       <p :if={@summary} class="text-xs opacity-60 mb-3">{@summary}</p>
 
-      <div class="w-full overflow-hidden mb-4 rounded-xl bg-slate-950 ring-1 ring-slate-800 p-2">
+      <div
+        id="eq-graph"
+        phx-hook="EqGraph"
+        data-w={@geo.w}
+        data-h={@geo.h}
+        data-padl={@geo.padl}
+        data-padb={@geo.padb}
+        data-range={@geo.range}
+        class="w-full overflow-hidden mb-2 rounded-xl bg-slate-950 ring-1 ring-slate-800 p-2 select-none touch-none"
+      >
         {Phoenix.HTML.raw(eq_curve_svg(@spec))}
       </div>
+      <p class="text-[11px] opacity-50 mb-4">
+        Drag a node to set frequency &amp; gain · scroll over a node to change Q (width).
+      </p>
 
       <div :if={@eq_bands == []} class="text-sm opacity-60 mb-3">
         No EQ bands — add one below.
@@ -488,16 +536,17 @@ defmodule AudioModelerWeb.IRAuralizeLive do
       <div class="space-y-3">
         <div
           :for={band <- @eq_bands}
-          id={"band-#{band.center}"}
+          id={"band-#{band.id}"}
+          data-center={band.center}
           class={[
             "grid grid-cols-[2.5rem_3.5rem_1fr_5rem_2rem] items-center gap-3",
             not band.on && "opacity-45"
           ]}
         >
           <button
-            id={"toggle-band-#{band.center}"}
+            id={"toggle-band-#{band.id}"}
             phx-click="toggle_band"
-            phx-value-center={band.center}
+            phx-value-id={band.id}
             role="switch"
             aria-checked={to_string(band.on)}
             title={if(band.on, do: "Band on", else: "Band bypassed")}
@@ -522,7 +571,7 @@ defmodule AudioModelerWeb.IRAuralizeLive do
               step="0.5"
               value={band.gain_db}
               phx-change="set_gain"
-              phx-value-center={band.center}
+              phx-value-id={band.id}
               phx-debounce="80"
               disabled={not band.on}
               name="value"
@@ -547,7 +596,7 @@ defmodule AudioModelerWeb.IRAuralizeLive do
               step="0.1"
               value={band.q}
               phx-change="set_q"
-              phx-value-center={band.center}
+              phx-value-id={band.id}
               phx-debounce="300"
               name="value"
               class="w-14 rounded border border-base-300 bg-base-100 px-1.5 py-1 text-xs"
@@ -556,7 +605,7 @@ defmodule AudioModelerWeb.IRAuralizeLive do
 
           <button
             phx-click="remove_band"
-            phx-value-center={band.center}
+            phx-value-id={band.id}
             class="justify-self-center text-base-content/40 hover:text-error"
             aria-label={"Remove #{band.center} Hz band"}
           >
@@ -592,6 +641,9 @@ defmodule AudioModelerWeb.IRAuralizeLive do
   @eq_pad_b 20
   @eq_range 15.0
   @band_colors ~w(#f97316 #eab308 #22c55e #06b6d4 #3b82f6 #a855f7 #ec4899 #f43f5e)
+
+  defp eq_geometry,
+    do: %{w: @eq_w, h: @eq_h, padl: @eq_pad_l, padb: @eq_pad_b, range: @eq_range}
 
   defp eq_curve_svg(spec) do
     f_min = :math.log10(20)
@@ -679,9 +731,12 @@ defmodule AudioModelerWeb.IRAuralizeLive do
         x = x_of.(b.center)
         y = y_of.(b.gain_db)
 
-        "<circle cx=\"#{fnum(x)}\" cy=\"#{fnum(y)}\" r=\"7\" fill=\"#{color}\" fill-opacity=\"0.25\" stroke=\"#{color}\" stroke-width=\"2\" />" <>
-          "<circle cx=\"#{fnum(x)}\" cy=\"#{fnum(y)}\" r=\"2\" fill=\"#{color}\" />" <>
-          "<text x=\"#{fnum(x)}\" y=\"#{fnum(y - 12)}\" text-anchor=\"middle\" font-size=\"10\" font-weight=\"600\" fill=\"#{color}\">#{format_hz(b.center)}</text>"
+        ~s(<g class="eq-node" data-id="#{b.id}" data-q="#{fnum(b.q)}" style="cursor:grab">) <>
+          ~s(<circle cx="#{fnum(x)}" cy="#{fnum(y)}" r="16" fill="transparent" />) <>
+          ~s(<circle cx="#{fnum(x)}" cy="#{fnum(y)}" r="7" fill="#{color}" fill-opacity="0.25" stroke="#{color}" stroke-width="2" />) <>
+          ~s(<circle cx="#{fnum(x)}" cy="#{fnum(y)}" r="2" fill="#{color}" />) <>
+          ~s(<text x="#{fnum(x)}" y="#{fnum(y - 12)}" text-anchor="middle" font-size="10" font-weight="600" fill="#{color}">#{format_hz(b.center)}</text>) <>
+          ~s(</g>)
       end)
 
     cut_markers =

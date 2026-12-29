@@ -1,0 +1,111 @@
+// Drag/scroll interaction for the auralizer EQ graph.
+//
+// The SVG itself is re-rendered by the server on every change, so this hook
+// never owns the DOM: it listens on the (persistent) container and on `window`
+// during a drag, then pushes `drag_band` / `set_q` events. Pointer positions
+// are mapped into SVG user space with `getScreenCTM()`, so the math matches the
+// server's coordinate system regardless of how the SVG is scaled.
+const FMIN = Math.log10(20)
+const FMAX = Math.log10(20000)
+
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v))
+
+const EqGraph = {
+  mounted() {
+    this.geo = {
+      w: +this.el.dataset.w,
+      h: +this.el.dataset.h,
+      padl: +this.el.dataset.padl,
+      padb: +this.el.dataset.padb,
+      range: +this.el.dataset.range,
+    }
+    this.active = null
+    this.pending = null
+    this.frame = null
+
+    this.onDown = this.onDown.bind(this)
+    this.onMove = this.onMove.bind(this)
+    this.onUp = this.onUp.bind(this)
+    this.onWheel = this.onWheel.bind(this)
+
+    this.el.addEventListener("pointerdown", this.onDown)
+    this.el.addEventListener("wheel", this.onWheel, {passive: false})
+  },
+
+  destroyed() {
+    window.removeEventListener("pointermove", this.onMove)
+    window.removeEventListener("pointerup", this.onUp)
+    if (this.frame) cancelAnimationFrame(this.frame)
+  },
+
+  // Map client coordinates into SVG user space, then into {freq, gain}.
+  toValues(clientX, clientY) {
+    const svg = this.el.querySelector("svg")
+    const pt = svg.createSVGPoint()
+    pt.x = clientX
+    pt.y = clientY
+    const p = pt.matrixTransform(svg.getScreenCTM().inverse())
+
+    const {w, h, padl, padb, range} = this.geo
+    const plotW = w - padl
+    const plotH = h - padb
+    const mid = plotH / 2
+
+    const lf = FMIN + ((p.x - padl) / plotW) * (FMAX - FMIN)
+    const freq = clamp(Math.pow(10, lf), 20, 20000)
+    const gain = clamp(((mid - p.y) / (mid - 12)) * range, -12, 12)
+    return {freq, gain}
+  },
+
+  onDown(e) {
+    const node = e.target.closest(".eq-node")
+    if (!node) return
+    e.preventDefault()
+    this.active = node.dataset.id
+    node.style.cursor = "grabbing"
+    this.activeNode = node
+    window.addEventListener("pointermove", this.onMove)
+    window.addEventListener("pointerup", this.onUp)
+    this.push(e)
+  },
+
+  onMove(e) {
+    if (this.active === null) return
+    this.push(e)
+  },
+
+  onUp() {
+    this.active = null
+    if (this.activeNode) this.activeNode.style.cursor = "grab"
+    this.activeNode = null
+    window.removeEventListener("pointermove", this.onMove)
+    window.removeEventListener("pointerup", this.onUp)
+  },
+
+  // Throttle to one push per animation frame so fast drags don't flood.
+  push(e) {
+    this.pending = {id: this.active, ...this.toValues(e.clientX, e.clientY)}
+    if (this.frame) return
+    this.frame = requestAnimationFrame(() => {
+      this.frame = null
+      const p = this.pending
+      if (!p) return
+      this.pushEvent("drag_band", {
+        id: p.id,
+        center: Math.round(p.freq),
+        gain: +p.gain.toFixed(2),
+      })
+    })
+  },
+
+  onWheel(e) {
+    const node = e.target.closest(".eq-node")
+    if (!node) return
+    e.preventDefault()
+    const factor = e.deltaY < 0 ? 1.1 : 1 / 1.1
+    const q = clamp(+node.dataset.q * factor, 0.3, 8)
+    this.pushEvent("set_q", {id: node.dataset.id, value: q.toFixed(2)})
+  },
+}
+
+export default EqGraph

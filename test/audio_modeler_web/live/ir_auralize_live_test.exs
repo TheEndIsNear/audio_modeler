@@ -33,16 +33,16 @@ defmodule AudioModelerWeb.IRAuralizeLiveTest do
   test "adding and removing an EQ band updates the editor", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/ir/auralize?file=#{@ir}")
 
-    refute has_element?(view, "#band-8000")
+    refute has_element?(view, "[data-center=\"8000\"]")
 
     view
     |> form("form[phx-change=\"add_band\"]")
     |> render_change(%{"center" => "8000"})
 
-    assert has_element?(view, "#band-8000")
+    assert has_element?(view, "[data-center=\"8000\"]")
 
-    view |> element("#band-8000 button[phx-click=\"remove_band\"]") |> render_click()
-    refute has_element?(view, "#band-8000")
+    view |> element("[data-center=\"8000\"] button[phx-click=\"remove_band\"]") |> render_click()
+    refute has_element?(view, "[data-center=\"8000\"]")
   end
 
   test "toggling a band off bypasses it (aria-checked false)", %{conn: conn} do
@@ -52,9 +52,28 @@ defmodule AudioModelerWeb.IRAuralizeLiveTest do
     |> form("form[phx-change=\"add_band\"]")
     |> render_change(%{"center" => "8000"})
 
-    assert has_element?(view, "#toggle-band-8000[aria-checked=\"true\"]")
-    view |> element("#toggle-band-8000") |> render_click()
-    assert has_element?(view, "#toggle-band-8000[aria-checked=\"false\"]")
+    assert has_element?(view, "[data-center=\"8000\"] button[aria-checked=\"true\"]")
+    view |> element("[data-center=\"8000\"] button[role=\"switch\"]") |> render_click()
+    assert has_element?(view, "[data-center=\"8000\"] button[aria-checked=\"false\"]")
+  end
+
+  test "dragging a band node updates its frequency and gain", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/ir/auralize?file=#{@ir}")
+
+    view
+    |> form("form[phx-change=\"add_band\"]")
+    |> render_change(%{"center" => "8000"})
+
+    assert [id] =
+             view
+             |> element("[data-center=\"8000\"] button[phx-click=\"toggle_band\"]")
+             |> render()
+             |> then(&Regex.run(~r/phx-value-id="(\d+)"/, &1, capture: :all_but_first))
+
+    render_hook(view, "drag_band", %{"id" => id, "center" => "2000", "gain" => "5.0"})
+
+    assert has_element?(view, "[data-center=\"2000\"]")
+    refute has_element?(view, "[data-center=\"8000\"]")
   end
 
   test "enabling the high-pass filter flips its switch", %{conn: conn} do
