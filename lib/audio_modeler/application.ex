@@ -11,6 +11,8 @@ defmodule AudioModeler.Application do
 
     children = [
       AudioModelerWeb.Telemetry,
+      AudioModeler.Store,
+      {Task.Supervisor, name: AudioModeler.TaskSupervisor},
       {DNSCluster, query: Application.get_env(:audio_modeler, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: AudioModeler.PubSub},
       # Start a worker by calling: AudioModeler.Worker.start_link(arg)
@@ -22,7 +24,13 @@ defmodule AudioModeler.Application do
     # See https://elixir.hexdocs.pm/Supervisor.html
     # for other strategies and supported options
     opts = [strategy: :one_for_one, name: AudioModeler.Supervisor]
-    Supervisor.start_link(children, opts)
+    result = Supervisor.start_link(children, opts)
+
+    if Application.get_env(:audio_modeler, :warm_on_start, true) do
+      AudioModeler.Warmer.warm_all_async()
+    end
+
+    result
   end
 
   # Tell Phoenix to update the endpoint configuration

@@ -32,6 +32,7 @@ defmodule AudioModeler.Auralize do
   alias AudioModeler.IR.EQ
   alias AudioModeler.IR.Loader
   alias AudioModeler.IR.WavEncoder
+  alias AudioModeler.Store
 
   @cache :auralize_cache
 
@@ -48,9 +49,14 @@ defmodule AudioModeler.Auralize do
   @spec base_wav(String.t(), String.t(), :dry | :wet) ::
           {:ok, binary()} | {:error, term()}
   def base_wav(file, source, variant) when variant in [:dry, :wet] do
-    with :ok <- validate(file, source),
-         {:ok, base} <- base(file, source) do
-      {:ok, cache_fetch({:wav, file, source, variant}, fn -> encode_base(base, variant) end)}
+    with :ok <- validate(file, source) do
+      wav =
+        persistent_wav({:wav, file, source, variant}, {:wav_v1, fp(file), source, variant}, fn ->
+          {:ok, base} = base(file, source)
+          encode_base(base, variant)
+        end)
+
+      {:ok, wav}
     end
   end
 
@@ -79,11 +85,17 @@ defmodule AudioModeler.Auralize do
   end
 
   def eq_wav(file, source, spec) when is_map(spec) do
-    with :ok <- validate(file, source),
-         {:ok, base} <- base(file, source) do
+    with :ok <- validate(file, source) do
       spec = normalize_spec(spec)
       key = encode_spec(spec)
-      {:ok, cache_fetch({:eq_wav, file, source, key}, fn -> render_eq(base, spec) end)}
+
+      wav =
+        persistent_wav({:eq_wav, file, source, key}, {:eq_wav_v1, fp(file), source, key}, fn ->
+          {:ok, base} = base(file, source)
+          render_eq(base, spec)
+        end)
+
+      {:ok, wav}
     end
   end
 
@@ -107,7 +119,7 @@ defmodule AudioModeler.Auralize do
       init_cache()
 
       wav =
-        cache_fetch({:ir_wav, file}, fn ->
+        persistent_wav({:ir_wav, file}, {:ir_wav_v1, fp(file)}, fn ->
           {:ok, loaded} = Loader.load(Path.join(IR.dir(), file))
           WavEncoder.encode(Loader.mono(loaded), loaded.sample_rate)
         end)
@@ -137,10 +149,12 @@ defmodule AudioModeler.Auralize do
   def suggested_bands(file) do
     path = Path.join(IR.dir(), file)
 
-    case Loader.load(path) do
-      {:ok, ir} -> ir |> Bands.analyze() |> EQ.suggest() |> Map.fetch!(:bands)
-      {:error, _} -> []
-    end
+    Store.fetch({:suggested_bands_v1, file, Store.fingerprint(path)}, fn ->
+      case Loader.load(path) do
+        {:ok, ir} -> ir |> Bands.analyze() |> EQ.suggest() |> Map.fetch!(:bands)
+        {:error, _} -> []
+      end
+    end)
   end
 
   @doc """
@@ -224,7 +238,13 @@ defmodule AudioModeler.Auralize do
     end
   end
 
-  # Per-{file, source} base: cached tensors + shared normalization.
+  # Per-{file, source} base: live tensors + shared normalization, cached in ETS.
+  #
+  # Only the genuinely expensive artifact — the padded IR spectrum (`ir_f`) — is
+  # persisted, via the serialized `ir_core`. Everything else (the dry source, its
+  # spectrum, the wet convolution, and the normalization) reconstructs cheaply
+  # from it, so a restart skips re-reading and re-transforming the IR without
+  # bloating the store with the full tensor set.
   defp base(file, source) do
     init_cache()
 
@@ -233,42 +253,53 @@ defmodule AudioModeler.Auralize do
         {:ok, base}
 
       [] ->
-        with {:ok, base} <- compute_base(file, source) do
+        with {:ok, core} <- ir_core(file, source) do
+          base = assemble_base(source, core)
           :ets.insert(@cache, {{:base, file, source}, base})
           {:ok, base}
         end
     end
   end
 
-  defp compute_base(file, source) do
-    with {:ok, ir} <- Loader.load(Path.join(IR.dir(), file)) do
-      sr = ir.sample_rate
-      h = Loader.mono(ir)
-      dry = cached_dry(source, sr)
+  # The persisted core: the padded IR spectrum plus the metadata needed to
+  # reconstruct a base. Computing it reads and FFTs the IR (the slow part);
+  # afterwards it is served from the Store across restarts.
+  defp ir_core(file, source) do
+    Store.fetch_ok({:ir_core_v1, fp(file), source}, fn ->
+      with {:ok, ir} <- Loader.load(Path.join(IR.dir(), file)) do
+        sr = ir.sample_rate
+        h = Loader.mono(ir)
+        dry = cached_dry(source, sr)
 
-      out_len = Nx.size(dry) + Nx.size(h) - 1
-      pad = next_pow2(out_len)
+        out_len = Nx.size(dry) + Nx.size(h) - 1
+        pad = next_pow2(out_len)
+        ir_f = cached_ir_fft(file, h, pad)
 
-      ir_f = cached_ir_fft(file, h, pad)
-      dry_f = cached_dry_fft(source, dry, sr, pad)
+        {:ok,
+         %{sr: sr, pad: pad, out_len: out_len, ir_f: IO.iodata_to_binary(Nx.serialize(ir_f))}}
+      end
+    end)
+  end
 
-      wet_f = Nx.multiply(dry_f, ir_f)
-      wet = trim(Nx.real(Nx.ifft(wet_f)), out_len)
+  defp assemble_base(source, %{sr: sr, pad: pad, out_len: out_len, ir_f: ir_f_bin}) do
+    ir_f = Nx.backend_copy(Nx.deserialize(ir_f_bin))
+    dry = cached_dry(source, sr)
+    dry_f = cached_dry_fft(source, dry, sr, pad)
 
-      wet_peak = wet |> Nx.abs() |> Nx.reduce_max() |> Nx.to_number() |> max(1.0e-9)
+    wet_f = Nx.multiply(dry_f, ir_f)
+    wet = trim(Nx.real(Nx.ifft(wet_f)), out_len)
+    wet_peak = wet |> Nx.abs() |> Nx.reduce_max() |> Nx.to_number() |> max(1.0e-9)
 
-      {:ok,
-       %{
-         sr: sr,
-         pad: pad,
-         out_len: out_len,
-         dry: dry,
-         dry_f: dry_f,
-         ir_f: ir_f,
-         wet: wet,
-         scale: 0.9 / wet_peak
-       }}
-    end
+    %{
+      sr: sr,
+      pad: pad,
+      out_len: out_len,
+      dry: dry,
+      dry_f: dry_f,
+      ir_f: ir_f,
+      wet: wet,
+      scale: 0.9 / wet_peak
+    }
   end
 
   defp encode_base(base, :dry), do: WavEncoder.encode(normalize_alone(base.dry), base.sr)
@@ -312,6 +343,25 @@ defmodule AudioModeler.Auralize do
         value
     end
   end
+
+  # Two-tier fetch for WAV binaries: the hot in-memory ETS cache backed by the
+  # on-disk Store. A disk hit is promoted to ETS and avoids ever building the
+  # room base, so previously-rendered variants play instantly after a restart.
+  defp persistent_wav(ets_key, store_key, fun) do
+    init_cache()
+
+    case :ets.lookup(@cache, ets_key) do
+      [{_, value}] ->
+        value
+
+      [] ->
+        value = Store.fetch(store_key, fun)
+        :ets.insert(@cache, {ets_key, value})
+        value
+    end
+  end
+
+  defp fp(file), do: Store.fingerprint(Path.join(IR.dir(), file))
 
   # Exact complex frequency response of a cascade of biquads (given as coefficient
   # tuples), evaluated at every FFT bin. Multiplying the spectrum by this is

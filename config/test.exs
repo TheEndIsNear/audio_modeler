@@ -1,5 +1,12 @@
 import Config
 
+# Use an isolated, wiped-on-boot cache store during tests and never warm in the
+# background, so tests stay deterministic and don't share persisted state.
+config :audio_modeler,
+  store_file: Path.expand("../tmp/store_test.dets", __DIR__),
+  reset_store: true,
+  warm_on_start: false
+
 # We don't run a server during test. If one is required,
 # you can enable the server option below.
 config :audio_modeler, AudioModelerWeb.Endpoint,

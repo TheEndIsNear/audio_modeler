@@ -7,6 +7,8 @@ defmodule AudioModeler.IR do
   """
 
   alias AudioModeler.IR.Profile
+  alias AudioModeler.Store
+  alias AudioModeler.Warmer
 
   @doc "Absolute path to the bundled IR directory."
   @spec dir() :: Path.t()
@@ -35,7 +37,7 @@ defmodule AudioModeler.IR do
     path = Path.join(dir(), name)
 
     if File.exists?(path) do
-      Profile.analyze(path)
+      Store.fetch_ok({:profile_v1, name, Store.fingerprint(path)}, fn -> Profile.analyze(path) end)
     else
       {:error, :not_found}
     end
@@ -50,7 +52,9 @@ defmodule AudioModeler.IR do
     path = Path.join(dir(), name)
 
     if File.exists?(path) do
-      Profile.analyze_frequency(path)
+      Store.fetch_ok({:frequency_v1, name, Store.fingerprint(path)}, fn ->
+        Profile.analyze_frequency(path)
+      end)
     else
       {:error, :not_found}
     end
@@ -62,10 +66,12 @@ defmodule AudioModeler.IR do
     path = Path.join(dir(), name)
 
     if File.exists?(path) do
-      with {:ok, ir} <- AudioModeler.IR.Loader.load(path) do
-        bands = AudioModeler.IR.Bands.analyze(ir)
-        {:ok, AudioModeler.IR.EQ.suggest(bands)}
-      end
+      Store.fetch_ok({:eq_summary_v1, name, Store.fingerprint(path)}, fn ->
+        with {:ok, ir} <- AudioModeler.IR.Loader.load(path) do
+          bands = AudioModeler.IR.Bands.analyze(ir)
+          {:ok, AudioModeler.IR.EQ.suggest(bands)}
+        end
+      end)
     else
       {:error, :not_found}
     end
@@ -87,8 +93,12 @@ defmodule AudioModeler.IR do
       File.mkdir_p!(dir())
 
       case File.cp(src_path, dest) do
-        :ok -> {:ok, name}
-        {:error, reason} -> {:error, reason}
+        :ok ->
+          Warmer.warm_async(name)
+          {:ok, name}
+
+        {:error, reason} ->
+          {:error, reason}
       end
     end
   end
