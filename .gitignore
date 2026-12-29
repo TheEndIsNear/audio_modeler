@@ -22,6 +22,9 @@ erl_crash.dump
 # Temporary files, for example, from tests.
 /tmp/
 
+# The on-disk analysis/render cache (DETS); regenerated at runtime.
+/priv/data/cache/
+
 # Ignore package tarball (built via "mix hex.build").
 audio_modeler-*.tar
 

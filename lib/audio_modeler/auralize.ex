@@ -51,7 +51,7 @@ defmodule AudioModeler.Auralize do
   def base_wav(file, source, variant) when variant in [:dry, :wet] do
     with :ok <- validate(file, source) do
       wav =
-        persistent_wav({:wav, file, source, variant}, {:wav_v1, fp(file), source, variant}, fn ->
+        persistent_wav({:wav_v1, fp(file), source, variant}, fn ->
           {:ok, base} = base(file, source)
           encode_base(base, variant)
         end)
@@ -90,7 +90,7 @@ defmodule AudioModeler.Auralize do
       key = encode_spec(spec)
 
       wav =
-        persistent_wav({:eq_wav, file, source, key}, {:eq_wav_v1, fp(file), source, key}, fn ->
+        persistent_wav({:eq_wav_v1, fp(file), source, key}, fn ->
           {:ok, base} = base(file, source)
           render_eq(base, spec)
         end)
@@ -103,7 +103,7 @@ defmodule AudioModeler.Auralize do
   @spec cached?(String.t(), String.t()) :: boolean()
   def cached?(file, source) do
     init_cache()
-    :ets.member(@cache, {:wav, file, source, :wet})
+    :ets.member(@cache, {:wav_v1, fp(file), source, :wet})
   end
 
   @doc """
@@ -119,7 +119,7 @@ defmodule AudioModeler.Auralize do
       init_cache()
 
       wav =
-        persistent_wav({:ir_wav, file}, {:ir_wav_v1, fp(file)}, fn ->
+        persistent_wav({:ir_wav_v1, fp(file)}, fn ->
           {:ok, loaded} = Loader.load(Path.join(IR.dir(), file))
           WavEncoder.encode(Loader.mono(loaded), loaded.sample_rate)
         end)
@@ -247,15 +247,16 @@ defmodule AudioModeler.Auralize do
   # bloating the store with the full tensor set.
   defp base(file, source) do
     init_cache()
+    key = {:base, fp(file), source}
 
-    case :ets.lookup(@cache, {:base, file, source}) do
+    case :ets.lookup(@cache, key) do
       [{_, base}] ->
         {:ok, base}
 
       [] ->
         with {:ok, core} <- ir_core(file, source) do
           base = assemble_base(source, core)
-          :ets.insert(@cache, {{:base, file, source}, base})
+          :ets.insert(@cache, {key, base})
           {:ok, base}
         end
     end
@@ -323,7 +324,7 @@ defmodule AudioModeler.Auralize do
   end
 
   defp cached_ir_fft(file, h, pad) do
-    cache_fetch({:ir_fft, file, pad}, fn -> Nx.fft(pad_to(h, pad)) end)
+    cache_fetch({:ir_fft, fp(file), pad}, fn -> Nx.fft(pad_to(h, pad)) end)
   end
 
   defp cached_dry_fft(source, dry, sr, pad) do
@@ -345,18 +346,20 @@ defmodule AudioModeler.Auralize do
   end
 
   # Two-tier fetch for WAV binaries: the hot in-memory ETS cache backed by the
-  # on-disk Store. A disk hit is promoted to ETS and avoids ever building the
-  # room base, so previously-rendered variants play instantly after a restart.
-  defp persistent_wav(ets_key, store_key, fun) do
+  # on-disk Store, sharing one fingerprint-aware key so replacing a file's bytes
+  # invalidates both layers together. A disk hit is promoted to ETS and avoids
+  # ever building the room base, so previously-rendered variants play instantly
+  # after a restart.
+  defp persistent_wav(key, fun) do
     init_cache()
 
-    case :ets.lookup(@cache, ets_key) do
+    case :ets.lookup(@cache, key) do
       [{_, value}] ->
         value
 
       [] ->
-        value = Store.fetch(store_key, fun)
-        :ets.insert(@cache, {ets_key, value})
+        value = Store.fetch(key, fun)
+        :ets.insert(@cache, {key, value})
         value
     end
   end

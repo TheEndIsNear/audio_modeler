@@ -94,7 +94,10 @@ defmodule AudioModeler.IR do
 
       case File.cp(src_path, dest) do
         :ok ->
-          Warmer.warm_async(name)
+          if Application.get_env(:audio_modeler, :warm_on_upload, true) do
+            Warmer.warm_async(name)
+          end
+
           {:ok, name}
 
         {:error, reason} ->

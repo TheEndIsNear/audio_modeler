@@ -12,7 +12,8 @@ defmodule AudioModeler.Application do
     children = [
       AudioModelerWeb.Telemetry,
       AudioModeler.Store,
-      {Task.Supervisor, name: AudioModeler.TaskSupervisor},
+      {Registry, keys: :unique, name: AudioModeler.WarmRegistry},
+      {DynamicSupervisor, name: AudioModeler.WarmSupervisor, strategy: :one_for_one},
       {DNSCluster, query: Application.get_env(:audio_modeler, :dns_cluster_query) || :ignore},
       {Phoenix.PubSub, name: AudioModeler.PubSub},
       # Start a worker by calling: AudioModeler.Worker.start_link(arg)

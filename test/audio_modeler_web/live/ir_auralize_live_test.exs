@@ -77,6 +77,25 @@ defmodule AudioModelerWeb.IRAuralizeLiveTest do
     refute has_element?(view, "[data-center=\"8000\"]")
   end
 
+  test "scrolling a band node (set_q) updates its Q and the graph node", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/ir/auralize?file=#{@ir}")
+
+    view
+    |> form("form[phx-change=\"add_band\"]")
+    |> render_change(%{"center" => "4000"})
+
+    assert [id] =
+             view
+             |> element("[data-center=\"4000\"] button[phx-click=\"toggle_band\"]")
+             |> render()
+             |> then(&Regex.run(~r/phx-value-id="(\d+)"/, &1, capture: :all_but_first))
+
+    render_hook(view, "set_q", %{"id" => id, "value" => "3.5"})
+
+    # The graph node carries the new Q for the JS hook to read back on scroll.
+    assert has_element?(view, ~s|.eq-node[data-id="#{id}"][data-q="3.5"]|)
+  end
+
   test "enabling the high-pass filter flips its switch", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/ir/auralize?file=#{@ir}")
 
