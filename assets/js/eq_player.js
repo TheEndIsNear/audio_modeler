@@ -9,21 +9,23 @@
 // Because the room convolution and the EQ are both linear (LTI) filters, applying
 // the EQ here to the already-in-room signal is identical to the server applying it
 // to the source before the room. The upside is the EQ updates *live* while the
-// audio keeps playing: dragging a node, toggling a band, or moving the HPF/LPF
-// re-tunes the filters without reloading or restarting playback. Native controls
-// (play/pause/seek, and the loop attribute) keep working because we keep the
-// <audio> element.
+// audio keeps playing. Native controls (play/pause/seek, and the loop attribute)
+// keep working because we keep the <audio> element.
+//
+// Dragging a node changes a filter's frequency/gain/Q but NOT the shape of the
+// chain, so we ramp the existing nodes' AudioParams smoothly in place — never
+// disconnecting a live node, which would click/crackle. We only rebuild the chain
+// when the shape changes (a band or the HPF/LPF is added or removed).
 //
 // LiveView feeds the active EQ as JSON on `data-eq`:
 //   { bands: [{center, gain_db, q}], hpf, lpf }
 const FILTER_Q = 0.7071067811865476
+const RAMP = 0.02 // seconds — short glide that avoids zipper noise
 
 const EqPlayer = {
   mounted() {
     this.eqNodes = []
     this.started = false
-    // Create the audio graph on first play so the AudioContext starts from a
-    // user gesture (autoplay policy), then keep it for the element's lifetime.
     this.onPlay = () => this.ensureGraph()
     this.el.addEventListener("play", this.onPlay)
   },
@@ -51,7 +53,7 @@ const EqPlayer = {
     this.source = this.ctx.createMediaElementSource(this.el)
     this.out = this.ctx.createGain()
     this.out.connect(this.ctx.destination)
-    this.connectEq()
+    this.rebuild(this.specEntries())
     this.ctx.resume()
     this.started = true
   },
@@ -64,42 +66,64 @@ const EqPlayer = {
     }
   },
 
-  makeEq() {
+  // Flatten the spec into an ordered list of {type, freq, q, gain} entries so we
+  // can compare "shape" and update nodes positionally.
+  specEntries() {
     const spec = this.spec()
-    const nodes = []
-    if (spec.hpf) nodes.push(this.filter("highpass", spec.hpf, FILTER_Q, 0))
-    if (spec.lpf) nodes.push(this.filter("lowpass", spec.lpf, FILTER_Q, 0))
+    const entries = []
+    if (spec.hpf) entries.push({type: "highpass", freq: spec.hpf, q: FILTER_Q, gain: 0})
+    if (spec.lpf) entries.push({type: "lowpass", freq: spec.lpf, q: FILTER_Q, gain: 0})
     for (const b of spec.bands || []) {
-      nodes.push(this.filter("peaking", b.center, b.q, b.gain_db))
+      entries.push({type: "peaking", freq: b.center, q: b.q, gain: b.gain_db})
     }
-    return nodes
+    return entries
   },
 
-  filter(type, freq, q, gain) {
-    const f = this.ctx.createBiquadFilter()
-    f.type = type
-    f.frequency.value = freq
-    f.Q.value = q
-    f.gain.value = gain
-    return f
+  sameShape(entries) {
+    return (
+      this.eqNodes.length === entries.length &&
+      this.eqNodes.every((n, i) => n.type === entries[i].type)
+    )
   },
 
-  connectEq() {
+  applyEq() {
     this.lastEq = this.el.dataset.eq
-    this.eqNodes = this.makeEq()
+    const entries = this.specEntries()
+    if (this.sameShape(entries)) {
+      entries.forEach((e, i) => this.tune(this.eqNodes[i], e))
+    } else {
+      this.rebuild(entries)
+    }
+  },
+
+  // Smoothly glide a filter's parameters to their new values (no reconnecting).
+  tune(node, {freq, q, gain}) {
+    const t = this.ctx.currentTime
+    node.frequency.setTargetAtTime(freq, t, RAMP)
+    node.Q.setTargetAtTime(q, t, RAMP)
+    node.gain.setTargetAtTime(gain, t, RAMP)
+  },
+
+  rebuild(entries) {
+    this.lastEq = this.el.dataset.eq
+    this.source.disconnect()
+    for (const n of this.eqNodes) n.disconnect()
+
+    this.eqNodes = entries.map(e => {
+      const f = this.ctx.createBiquadFilter()
+      f.type = e.type
+      f.frequency.value = e.freq
+      f.Q.value = e.q
+      f.gain.value = e.gain
+      return f
+    })
+
     let prev = this.source
     for (const n of this.eqNodes) {
       prev.connect(n)
       prev = n
     }
     prev.connect(this.out)
-  },
-
-  // Rebuild the filter chain in place — playback continues uninterrupted.
-  applyEq() {
-    this.source.disconnect()
-    for (const n of this.eqNodes) n.disconnect()
-    this.connectEq()
   },
 }
 
