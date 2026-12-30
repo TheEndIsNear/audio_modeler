@@ -334,7 +334,8 @@ defmodule AudioModelerWeb.IRAuralizeLive do
                     subtitle="your EQ, applied before the room"
                     accent="success"
                     src={eq_audio_src(@selected, @source, @eq_bands, @hpf, @lpf)}
-                    key={"eq-#{@source}-#{spec_key(@eq_bands, @hpf, @lpf)}"}
+                    key={"eq-#{@source}"}
+                    hook="EqPlayer"
                   />
                 </div>
               <% end %>
@@ -513,6 +514,7 @@ defmodule AudioModelerWeb.IRAuralizeLive do
   attr :accent, :string, required: true
   attr :src, :string, required: true
   attr :key, :string, required: true
+  attr :hook, :string, default: nil
 
   defp player(assigns) do
     ~H"""
@@ -529,7 +531,7 @@ defmodule AudioModelerWeb.IRAuralizeLive do
         </div>
         <p class="text-[11px] opacity-50 mt-0.5">{@subtitle}</p>
       </div>
-      <audio id={"player-#{@key}"} controls preload="none" class="w-full" src={@src}></audio>
+      <audio id={"player-#{@key}"} phx-hook={@hook} controls preload="none" class="w-full" src={@src}></audio>
     </div>
     """
   end
@@ -947,10 +949,6 @@ defmodule AudioModelerWeb.IRAuralizeLive do
 
   defp freq_param(_name, nil), do: ""
   defp freq_param(name, freq), do: "&#{name}=#{round(freq)}"
-
-  defp spec_key(eq_bands, hpf, lpf) do
-    :erlang.phash2(Auralize.encode_spec(current_spec(eq_bands, hpf, lpf)))
-  end
 
   defp format_hz(hz) when hz >= 1000, do: "#{Float.round(hz / 1000, 1)}k"
   defp format_hz(hz), do: "#{round(hz)}"

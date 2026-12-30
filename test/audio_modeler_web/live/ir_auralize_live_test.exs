@@ -113,6 +113,33 @@ defmodule AudioModelerWeb.IRAuralizeLiveTest do
     assert has_element?(view, "#auralize")
   end
 
+  test "EQ player keeps a stable id but reloads its src when the EQ changes", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/ir/auralize?file=#{@ir}")
+
+    eq_audio = fn ->
+      render(view)
+      |> then(&Regex.run(~r/id="(player-eq[^"]*)"[^>]*phx-hook="EqPlayer"[^>]*src="([^"]*)"/, &1))
+    end
+
+    assert [_, id0, src0] = eq_audio.()
+
+    # Toggling the high-pass filter must change the rendered source...
+    view |> element("#toggle-toggle_hpf") |> render_click()
+    assert [_, id1, src1] = eq_audio.()
+    assert src1 != src0
+    assert src1 =~ "hpf="
+
+    # ...and moving a band must change it again...
+    render_hook(view, "drag_band", %{"id" => "1", "center" => 2000, "gain" => -6.0})
+    assert [_, id2, src2] = eq_audio.()
+    assert src2 != src1
+
+    # ...while the element id stays stable so the EqPlayer hook (which calls
+    # .load() on src change) persists instead of being torn down.
+    assert id0 == id1
+    assert id1 == id2
+  end
+
   test "renders the live mic hook with the IR and live EQ attributes", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/ir/auralize?file=#{@ir}")
 

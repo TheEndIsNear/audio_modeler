@@ -25,13 +25,14 @@ import {LiveSocket} from "phoenix_live_view"
 import {hooks as colocatedHooks} from "phoenix-colocated/audio_modeler"
 import topbar from "../vendor/topbar"
 import EqGraph from "./eq_graph"
+import EqPlayer from "./eq_player"
 import LiveAuralize from "./live_auralize"
 
 const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   params: {_csrf_token: csrfToken},
-  hooks: {...colocatedHooks, EqGraph, LiveAuralize},
+  hooks: {...colocatedHooks, EqGraph, EqPlayer, LiveAuralize},
 })
 
 // Show progress bar on live navigation and form submits
