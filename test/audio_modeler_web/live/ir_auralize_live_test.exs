@@ -28,7 +28,8 @@ defmodule AudioModelerWeb.IRAuralizeLiveTest do
     html = render(view)
     assert html =~ "In Room + EQ"
     assert html =~ "/audio?file="
-    assert html =~ "variant=eq"
+    assert html =~ "variant=wet"
+    assert html =~ ~s(phx-hook="EqPlayer")
   end
 
   test "adding and removing an EQ band updates the editor", %{conn: conn} do
@@ -103,7 +104,8 @@ defmodule AudioModelerWeb.IRAuralizeLiveTest do
     assert has_element?(view, "#toggle-toggle_hpf[aria-checked=\"false\"]")
     view |> element("#toggle-toggle_hpf") |> render_click()
     assert has_element?(view, "#toggle-toggle_hpf[aria-checked=\"true\"]")
-    assert render(view) =~ "hpf="
+    # The enabled HPF frequency flows to the live EQ spec on the player.
+    assert render(view) =~ "&quot;hpf&quot;:80"
   end
 
   test "reset restores the suggested EQ", %{conn: conn} do
@@ -113,31 +115,50 @@ defmodule AudioModelerWeb.IRAuralizeLiveTest do
     assert has_element?(view, "#auralize")
   end
 
-  test "EQ player keeps a stable id but reloads its src when the EQ changes", %{conn: conn} do
+  test "EQ player applies the EQ live via data-eq without changing its audio src", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/ir/auralize?file=#{@ir}")
 
     eq_audio = fn ->
       render(view)
-      |> then(&Regex.run(~r/id="(player-eq[^"]*)"[^>]*phx-hook="EqPlayer"[^>]*src="([^"]*)"/, &1))
+      |> then(
+        &Regex.run(
+          ~r/id="(player-eq[^"]*)"[^>]*phx-hook="EqPlayer"[^>]*data-eq="([^"]*)"[^>]*src="([^"]*)"/,
+          &1
+        )
+      )
     end
 
-    assert [_, id0, src0] = eq_audio.()
+    assert [_, id0, eq0, src0] = eq_audio.()
 
-    # Toggling the high-pass filter must change the rendered source...
+    # Toggling the high-pass filter updates the live EQ spec...
     view |> element("#toggle-toggle_hpf") |> render_click()
-    assert [_, id1, src1] = eq_audio.()
-    assert src1 != src0
-    assert src1 =~ "hpf="
+    assert [_, id1, eq1, src1] = eq_audio.()
+    assert eq1 != eq0
+    assert eq1 =~ "hpf"
 
-    # ...and moving a band must change it again...
+    # ...and moving a band updates it again...
     render_hook(view, "drag_band", %{"id" => "1", "center" => 2000, "gain" => -6.0})
-    assert [_, id2, src2] = eq_audio.()
-    assert src2 != src1
+    assert [_, id2, eq2, src2] = eq_audio.()
+    assert eq2 != eq1
 
-    # ...while the element id stays stable so the EqPlayer hook (which calls
-    # .load() on src change) persists instead of being torn down.
-    assert id0 == id1
-    assert id1 == id2
+    # ...while the element id and its audio src stay put, so the player keeps
+    # playing and the EqPlayer hook re-tunes its biquads live.
+    assert id0 == id1 and id1 == id2
+    assert src0 == src1 and src1 == src2
+  end
+
+  test "toggling loop sets the loop attribute on the players", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/ir/auralize?file=#{@ir}")
+
+    refute has_element?(view, "#player-eq-clicks[loop]")
+    assert has_element?(view, "#toggle-loop[aria-pressed=\"false\"]")
+
+    view |> element("#toggle-loop") |> render_click()
+
+    assert has_element?(view, "#toggle-loop[aria-pressed=\"true\"]")
+    assert has_element?(view, "#player-eq-clicks[loop]")
+    assert has_element?(view, "#player-wet-clicks[loop]")
+    assert has_element?(view, "#player-dry-clicks[loop]")
   end
 
   test "renders the live mic hook with the IR and live EQ attributes", %{conn: conn} do

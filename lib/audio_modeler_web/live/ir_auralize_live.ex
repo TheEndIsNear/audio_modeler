@@ -58,6 +58,7 @@ defmodule AudioModelerWeb.IRAuralizeLive do
       |> assign(:eq_summary, nil)
       |> assign(:rendering, false)
       |> assign(:rendering_key, nil)
+      |> assign(:loop, false)
       |> allow_upload(:source,
         accept: ~w(.wav),
         max_entries: 1,
@@ -202,6 +203,10 @@ defmodule AudioModelerWeb.IRAuralizeLive do
     {:noreply, update(socket, :lpf, &%{&1 | on: not &1.on})}
   end
 
+  def handle_event("toggle_loop", _params, socket) do
+    {:noreply, update(socket, :loop, &(not &1))}
+  end
+
   def handle_event("set_hpf", %{"value" => v}, socket) do
     {:noreply, update(socket, :hpf, &%{&1 | freq: clamp(to_float(v), 20.0, 2000.0)})}
   end
@@ -314,6 +319,22 @@ defmodule AudioModelerWeb.IRAuralizeLive do
               <%= if @rendering do %>
                 <.rendering_state />
               <% else %>
+                <div class="flex items-center justify-end">
+                  <button
+                    id="toggle-loop"
+                    type="button"
+                    phx-click="toggle_loop"
+                    aria-pressed={to_string(@loop)}
+                    class={[
+                      "inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors",
+                      @loop && "bg-primary text-primary-content",
+                      !@loop && "bg-base-200 text-base-content/70 hover:bg-base-300"
+                    ]}
+                  >
+                    <.icon name="hero-arrow-path" class="size-3.5" />
+                    Loop {if @loop, do: "on", else: "off"}
+                  </button>
+                </div>
                 <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <.player
                     title="Dry"
@@ -321,6 +342,7 @@ defmodule AudioModelerWeb.IRAuralizeLive do
                     accent="base"
                     src={audio_src(@selected, @source, "dry", [])}
                     key={"dry-#{@source}"}
+                    loop={@loop}
                   />
                   <.player
                     title="In Room"
@@ -328,14 +350,17 @@ defmodule AudioModelerWeb.IRAuralizeLive do
                     accent="primary"
                     src={audio_src(@selected, @source, "wet", [])}
                     key={"wet-#{@source}"}
+                    loop={@loop}
                   />
                   <.player
                     title="In Room + EQ"
-                    subtitle="your EQ, applied before the room"
+                    subtitle="your EQ — adjust it live while playing"
                     accent="success"
-                    src={eq_audio_src(@selected, @source, @eq_bands, @hpf, @lpf)}
+                    src={audio_src(@selected, @source, "wet", [])}
                     key={"eq-#{@source}"}
                     hook="EqPlayer"
+                    loop={@loop}
+                    data_eq={live_spec_json(@eq_bands, @hpf, @lpf)}
                   />
                 </div>
               <% end %>
@@ -353,9 +378,10 @@ defmodule AudioModelerWeb.IRAuralizeLive do
               <.live_mic file={@selected} spec_json={live_spec_json(@eq_bands, @hpf, @lpf)} />
 
               <p class="text-[11px] opacity-50 leading-snug">
-                Audio is rendered on the server by convolving the dry source with the impulse
-                response; the EQ is applied to the source before it enters the room. Adjust the EQ,
-                then press play on “In Room + EQ” to hear your settings.
+                The in-room sound is rendered on the server by convolving the dry source with the
+                impulse response. On “In Room + EQ” the EQ runs live in your browser, so you can
+                play the clip and tune the EQ, HPF and LPF while it keeps playing. Use Loop to
+                repeat it hands-free.
               </p>
             </div>
           </section>
@@ -515,6 +541,8 @@ defmodule AudioModelerWeb.IRAuralizeLive do
   attr :src, :string, required: true
   attr :key, :string, required: true
   attr :hook, :string, default: nil
+  attr :loop, :boolean, default: false
+  attr :data_eq, :string, default: nil
 
   defp player(assigns) do
     ~H"""
@@ -531,7 +559,16 @@ defmodule AudioModelerWeb.IRAuralizeLive do
         </div>
         <p class="text-[11px] opacity-50 mt-0.5">{@subtitle}</p>
       </div>
-      <audio id={"player-#{@key}"} phx-hook={@hook} controls preload="none" class="w-full" src={@src}></audio>
+      <audio
+        id={"player-#{@key}"}
+        phx-hook={@hook}
+        data-eq={@data_eq}
+        controls
+        loop={@loop}
+        preload="none"
+        class="w-full"
+        src={@src}
+      ></audio>
     </div>
     """
   end
@@ -938,17 +975,6 @@ defmodule AudioModelerWeb.IRAuralizeLive do
   defp audio_src(file, source, variant, _eq_bands) do
     "/audio?file=#{URI.encode_www_form(file)}&source=#{URI.encode_www_form(source)}&variant=#{variant}"
   end
-
-  defp eq_audio_src(file, source, eq_bands, hpf, lpf) do
-    spec = current_spec(eq_bands, hpf, lpf)
-    eq = URI.encode_www_form(Auralize.encode_eq(spec.bands))
-
-    "/audio?file=#{URI.encode_www_form(file)}&source=#{URI.encode_www_form(source)}&variant=eq&eq=#{eq}" <>
-      freq_param("hpf", spec.hpf) <> freq_param("lpf", spec.lpf)
-  end
-
-  defp freq_param(_name, nil), do: ""
-  defp freq_param(name, freq), do: "&#{name}=#{round(freq)}"
 
   defp format_hz(hz) when hz >= 1000, do: "#{Float.round(hz / 1000, 1)}k"
   defp format_hz(hz), do: "#{round(hz)}"
