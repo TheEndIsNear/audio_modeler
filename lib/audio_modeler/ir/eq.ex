@@ -21,9 +21,20 @@ defmodule AudioModeler.IR.EQ do
   Returns a map with:
 
     * `:bands` – `[%{center, gain_db, q, reason}]` suggested cuts (gain < 0)
+    * `:hpf` – `%{on: true, freq}` a high-pass is always recommended to clear
+      sub-audible rumble below the room's lowest useful octave; it opens higher
+      when the low end rings long, to rein in boom
+    * `:lpf` – `%{on: boolean, freq}` an *optional* low-pass; it is only switched
+      on when the top octaves ring long enough to sound bright or harsh,
+      otherwise it stays off (but available) so the air isn't needlessly dulled
     * `:summary` – one-line overview of the room's tonal tendency
   """
-  @spec suggest([map()]) :: %{bands: [map()], summary: String.t()}
+  @spec suggest([map()]) :: %{
+          bands: [map()],
+          hpf: %{on: boolean(), freq: float()},
+          lpf: %{on: boolean(), freq: float()},
+          summary: String.t()
+        }
   def suggest(bands) when is_list(bands) do
     rts = bands |> Enum.map(& &1.rt60) |> Enum.reject(&is_nil/1)
     avg_rt = if rts == [], do: nil, else: Enum.sum(rts) / length(rts)
@@ -33,8 +44,48 @@ defmodule AudioModeler.IR.EQ do
       |> Enum.map(&evaluate(&1, avg_rt))
       |> Enum.reject(&is_nil/1)
 
-    %{bands: suggestions, summary: summary(bands, suggestions)}
+    %{
+      bands: suggestions,
+      hpf: suggest_hpf(bands, avg_rt),
+      lpf: suggest_lpf(bands, avg_rt),
+      summary: summary(bands, suggestions)
+    }
   end
+
+  # A gentle high-pass always helps by clearing the sub-audible rumble and DC
+  # that convolution leaves below the lowest meaningful octave. It opens higher
+  # when the low end rings long, to tighten boom.
+  defp suggest_hpf(bands, avg_rt) do
+    freq =
+      case low_ratio(bands, avg_rt) do
+        r when r >= 1.3 -> 50.0
+        r when r >= 1.15 -> 40.0
+        _ -> 30.0
+      end
+
+    %{on: true, freq: freq}
+  end
+
+  # A low-pass is optional: only worth enabling when the top octaves sustain well
+  # past the room's average, which reads as brightness or harshness.
+  defp suggest_lpf(bands, avg_rt) do
+    case high_ratio(bands, avg_rt) do
+      r when r >= 1.3 -> %{on: true, freq: 10_000.0}
+      r when r >= 1.15 -> %{on: true, freq: 14_000.0}
+      _ -> %{on: false, freq: 16_000.0}
+    end
+  end
+
+  defp low_ratio(bands, avg_rt),
+    do: bands |> Enum.min_by(& &1.center, fn -> nil end) |> ratio_of(avg_rt)
+
+  defp high_ratio(bands, avg_rt),
+    do: bands |> Enum.max_by(& &1.center, fn -> nil end) |> ratio_of(avg_rt)
+
+  defp ratio_of(nil, _avg_rt), do: 1.0
+  defp ratio_of(_band, nil), do: 1.0
+  defp ratio_of(%{rt60: nil}, _avg_rt), do: 1.0
+  defp ratio_of(%{rt60: rt}, avg_rt), do: rt / max(avg_rt, 1.0e-6)
 
   defp evaluate(%{rt60: nil}, _avg_rt), do: nil
   defp evaluate(_band, nil), do: nil

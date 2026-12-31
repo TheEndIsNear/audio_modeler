@@ -66,7 +66,7 @@ defmodule AudioModeler.IR do
     path = Path.join(dir(), name)
 
     if File.exists?(path) do
-      Store.fetch_ok({:eq_summary_v1, name, Store.fingerprint(path)}, fn ->
+      Store.fetch_ok({:eq_summary_v2, name, Store.fingerprint(path)}, fn ->
         with {:ok, ir} <- AudioModeler.IR.Loader.load(path) do
           bands = AudioModeler.IR.Bands.analyze(ir)
           {:ok, AudioModeler.IR.EQ.suggest(bands)}
