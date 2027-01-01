@@ -48,6 +48,7 @@ const LiveAuralize = {
   async start() {
     if (this.running) return
     try {
+      window.dispatchEvent(new CustomEvent("live_auralize:start"))
       this.setStatus("requesting microphone…")
       const Ctx = window.AudioContext || window.webkitAudioContext
       this.ctx = new Ctx()

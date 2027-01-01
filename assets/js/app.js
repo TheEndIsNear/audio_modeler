@@ -28,6 +28,28 @@ import EqGraph from "./eq_graph"
 import EqPlayer from "./eq_player"
 import LiveAuralize from "./live_auralize"
 
+// Keep one audio source active at a time across native <audio> players and
+// LiveView pages. Starting another player pauses all other native players.
+const pauseOtherAudio = (active) => {
+  document.querySelectorAll("audio").forEach((audio) => {
+    if (audio !== active && !audio.paused) audio.pause()
+  })
+}
+
+const stopNativeAudio = () => {
+  document.querySelectorAll("audio").forEach((audio) => {
+    if (!audio.paused) audio.pause()
+  })
+}
+
+window.addEventListener("DOMContentLoaded", () => {
+  document.addEventListener("play", (event) => {
+    if (event.target instanceof HTMLAudioElement) pauseOtherAudio(event.target)
+  }, true)
+
+  window.addEventListener("live_auralize:start", stopNativeAudio)
+})
+
 const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute("content")
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
