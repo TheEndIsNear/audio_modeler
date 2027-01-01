@@ -161,6 +161,17 @@ defmodule AudioModelerWeb.IRAuralizeLiveTest do
     assert has_element?(view, "#player-dry-clicks[loop]")
   end
 
+  test "HPF updates the EQ player and live spectrum remain connected", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/ir/auralize?file=#{@ir}")
+
+    assert has_element?(view, "#frequency-spectrum[phx-hook=\"SpectrumAnalyzer\"]")
+
+    view |> element("#toggle-toggle_hpf") |> render_click()
+
+    assert has_element?(view, "#player-eq-clicks[phx-hook=\"EqPlayer\"]")
+    assert render(view) =~ ~r/data-eq="[^"]*hpf/
+  end
+
   test "renders the live frequency spectrum panel", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/ir/auralize?file=#{@ir}")
 

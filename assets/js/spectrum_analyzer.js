@@ -206,9 +206,19 @@ const SpectrumAnalyzer = {
   },
 
   cutoffGain(hz, cutoff, kind) {
-    const ratio = kind === "high" ? cutoff / hz : hz / cutoff
-    const magnitudeSquared = 1 / (1 + ratio * ratio)
-    return 10 * Math.log10(magnitudeSquared)
+    const ratio = hz / cutoff
+    const q = 0.7071067811865476
+
+    if (kind === "high") {
+      const r2 = ratio * ratio
+      const num = r2
+      const den = r2 * r2 + (1 / (q * q) - 2) * r2 + 1
+      return 10 * Math.log10(Math.max(num / den, 1e-12))
+    }
+
+    const r2 = ratio * ratio
+    const den = r2 * r2 + (1 / (q * q) - 2) * r2 + 1
+    return 10 * Math.log10(Math.max(1 / den, 1e-12))
   },
 }
 

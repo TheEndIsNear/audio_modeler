@@ -137,6 +137,7 @@ const EqPlayer = {
     this.source.disconnect()
     for (const n of this.eqNodes) n.disconnect()
 
+    // Recreate only the EQ chain. The source remains the same MediaElementSource.
     this.eqNodes = entries.map(e => {
       const f = this.ctx.createBiquadFilter()
       f.type = e.type
@@ -146,7 +147,6 @@ const EqPlayer = {
       return f
     })
 
-    this.source.disconnect()
     this.source.connect(this.beforeAnalyser)
 
     let prev = this.source
@@ -155,10 +155,11 @@ const EqPlayer = {
       prev = n
     }
 
-    // The analyser sits after the EQ chain, so it reports the audible,
-    // filtered spectrum. It also keeps the graph connected to the destination.
+    // The filtered analyser sits after the EQ chain. When the chain shape
+    // changes, rebuilding must keep the live spectrum hooked to the analysers.
     prev.connect(this.analyser)
     this.analyser.connect(this.out)
+    this.dispatchSpectrumStart()
   },
 }
 
