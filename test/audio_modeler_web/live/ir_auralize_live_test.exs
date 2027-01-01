@@ -175,6 +175,22 @@ defmodule AudioModelerWeb.IRAuralizeLiveTest do
     assert render(view) =~ ~r/data-eq="[^"]*hpf/
   end
 
+  test "LPF toggle then cutoff update keeps the live EQ spec valid", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/ir/auralize?file=#{@ir}")
+
+    view |> element("#toggle-toggle_lpf") |> render_click()
+
+    view
+    |> element("[aria-label='Low-pass (high cut) cutoff']")
+    |> render_change(%{"value" => "9000"})
+
+    assert has_element?(view, "#toggle-toggle_lpf[aria-checked=\"true\"]")
+    assert has_element?(view, "[aria-label='Low-pass (high cut) cutoff'][value='9000']")
+
+    html = render(view)
+    assert html =~ ~r/data-eq="[^"]*lpf/
+  end
+
   test "LPF cutoff slider clamps and updates the live EQ spec", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/ir/auralize?file=#{@ir}")
 

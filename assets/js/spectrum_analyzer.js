@@ -31,6 +31,8 @@ const SpectrumAnalyzer = {
   start(beforeAnalyser, analyser) {
     this.beforeAnalyser = beforeAnalyser
     this.analyser = analyser
+    if (this.frame) cancelAnimationFrame(this.frame)
+    this.frame = null
     this.drawLive()
   },
 

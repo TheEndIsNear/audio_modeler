@@ -139,6 +139,8 @@ const EqPlayer = {
     this.lastEq = this.el.dataset.eq
     this.source.disconnect()
     for (const n of this.eqNodes) n.disconnect()
+    this.analyser.disconnect()
+    this.beforeAnalyser.disconnect()
 
     // Recreate only the EQ chain. The source remains the same MediaElementSource.
     this.eqNodes = entries.map(e => {
