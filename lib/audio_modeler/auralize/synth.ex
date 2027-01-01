@@ -12,19 +12,25 @@ defmodule AudioModeler.Auralize.Synth do
       both boominess and clarity (and how the EQ helps).
   """
 
+  alias AudioModeler.Auralize.SourceDescription
+
   @dur 4.0
 
   @sources [
-    %{
+    %SourceDescription{
       id: "clicks",
       name: "Click train",
       desc: "Broadband ticks — best for hearing the reverb tail."
     },
-    %{id: "groove", name: "Drum groove", desc: "Kick/snare/hats — reveals boom and clarity."}
+    %SourceDescription{
+      id: "groove",
+      name: "Drum groove",
+      desc: "Kick/snare/hats — reveals boom and clarity."
+    }
   ]
 
-  @doc "Available dry sources as `%{id, name, desc}` maps."
-  @spec sources() :: [map()]
+  @doc "Available dry sources."
+  @spec sources() :: [SourceDescription.t()]
   def sources, do: @sources
 
   @doc "Returns true if `id` names a known source."

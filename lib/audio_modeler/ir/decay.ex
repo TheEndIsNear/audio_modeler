@@ -15,6 +15,31 @@ defmodule AudioModeler.IR.Decay do
 
   alias AudioModeler.IR.Loader
 
+  defmodule Fit do
+    @moduledoc "A fitted reverberation decay estimate."
+
+    @enforce_keys [:seconds, :r2, :reliable?, :span_db]
+    defstruct [:seconds, :r2, :reliable?, :slope_db_per_s, :intercept, span_db: 0.0]
+
+    @type t :: %__MODULE__{
+            seconds: float() | nil,
+            r2: float(),
+            reliable?: boolean(),
+            slope_db_per_s: float() | nil,
+            intercept: float() | nil,
+            span_db: float()
+          }
+  end
+
+  defmodule Times do
+    @moduledoc "EDT, T20, and T30 reverberation times."
+
+    @enforce_keys [:edt, :t20, :t30]
+    defstruct [:edt, :t20, :t30]
+
+    @type t :: %__MODULE__{edt: Fit.t(), t20: Fit.t(), t30: Fit.t()}
+  end
+
   @doc """
   Detects the direct-sound onset as the index of peak absolute amplitude.
 
@@ -62,7 +87,7 @@ defmodule AudioModeler.IR.Decay do
   Returns a map with the extrapolated 60 dB decay time (`:seconds`), the fit
   quality (`:r2`), and the usable dynamic range flag (`:reliable?`).
   """
-  @spec fit(Nx.Tensor.t(), pos_integer(), number(), number()) :: map()
+  @spec fit(Nx.Tensor.t(), pos_integer(), number(), number()) :: Fit.t()
   def fit(edc_db, sample_rate, upper_db, lower_db) do
     n = Nx.size(edc_db)
     stats = masked_regression(edc_db, upper_db, lower_db)
@@ -70,11 +95,12 @@ defmodule AudioModeler.IR.Decay do
     count = Nx.to_number(stats.count)
 
     if count < 2 do
-      %{
+      %Fit{
         seconds: nil,
         r2: 0.0,
         reliable?: false,
         slope_db_per_s: nil,
+        intercept: nil,
         span_db: upper_db - lower_db
       }
     else
@@ -86,7 +112,7 @@ defmodule AudioModeler.IR.Decay do
       decay_time = decay_seconds(slope, sample_rate)
       reliable? = r2 >= 0.95 and min_db <= lower_db - 5.0 and n > 0
 
-      %{
+      %Fit{
         seconds: decay_time,
         r2: r2,
         reliable?: reliable?,
@@ -142,15 +168,11 @@ defmodule AudioModeler.IR.Decay do
   @doc """
   Convenience wrapper returning EDT, T20 and T30 for a mono IR.
   """
-  @spec reverberation_times(Nx.Tensor.t(), pos_integer()) :: %{
-          edt: map(),
-          t20: map(),
-          t30: map()
-        }
+  @spec reverberation_times(Nx.Tensor.t(), pos_integer()) :: Times.t()
   def reverberation_times(h, sample_rate) do
     edc = edc_db(h)
 
-    %{
+    %Times{
       edt: fit(edc, sample_rate, 0.0, -10.0),
       t20: fit(edc, sample_rate, -5.0, -25.0),
       t30: fit(edc, sample_rate, -5.0, -35.0)
@@ -158,7 +180,7 @@ defmodule AudioModeler.IR.Decay do
   end
 
   @doc "Reverberation times computed directly from a loaded IR (mono mix)."
-  @spec reverberation_times(Loader.t()) :: map()
+  @spec reverberation_times(Loader.t()) :: Times.t()
   def reverberation_times(%Loader{} = ir) do
     reverberation_times(Loader.mono(ir), ir.sample_rate)
   end

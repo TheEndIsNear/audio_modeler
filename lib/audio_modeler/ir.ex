@@ -8,7 +8,17 @@ defmodule AudioModeler.IR do
 
   alias AudioModeler.IR.Profile
   alias AudioModeler.Store
+  alias Elixir.File
   alias AudioModeler.Warmer
+
+  defmodule IRFile do
+    @moduledoc "A file entry in the impulse-response library."
+
+    @enforce_keys [:name, :path]
+    defstruct [:name, :path]
+
+    @type t :: %__MODULE__{name: String.t(), path: Path.t()}
+  end
 
   @doc "Absolute path to the bundled IR directory."
   @spec dir() :: Path.t()
@@ -16,15 +26,15 @@ defmodule AudioModeler.IR do
     Application.app_dir(:audio_modeler, "priv/data/ir")
   end
 
-  @doc "Lists available IR files as `%{name: ..., path: ...}` maps, sorted by name."
-  @spec list() :: [%{name: String.t(), path: Path.t()}]
+  @doc "Lists available IR files, sorted by name."
+  @spec list() :: [IRFile.t()]
   def list do
     case File.ls(dir()) do
       {:ok, files} ->
         files
         |> Enum.filter(&String.ends_with?(String.downcase(&1), ".wav"))
         |> Enum.sort()
-        |> Enum.map(fn name -> %{name: name, path: Path.join(dir(), name)} end)
+        |> Enum.map(fn name -> %IRFile{name: name, path: Path.join(dir(), name)} end)
 
       {:error, _} ->
         []
@@ -37,7 +47,11 @@ defmodule AudioModeler.IR do
     path = Path.join(dir(), name)
 
     if File.exists?(path) do
-      Store.fetch_ok({:profile_v1, name, Store.fingerprint(path)}, fn -> Profile.analyze(path) end)
+      AudioModeler.Telemetry.span([:audio_modeler, :ir, :characterize], %{name: name}, fn ->
+        Store.fetch_ok({:profile_v1, name, Store.fingerprint(path)}, fn ->
+          Profile.analyze(path)
+        end)
+      end)
     else
       {:error, :not_found}
     end
@@ -47,30 +61,38 @@ defmodule AudioModeler.IR do
   Runs the frequency-domain analysis (octave bands, EQ advice, spectrogram) for
   the IR with the given file `name`.
   """
-  @spec analyze_frequency(String.t()) :: {:ok, map()} | {:error, term()}
+  @spec analyze_frequency(String.t()) :: {:ok, Profile.FrequencyAnalysis.t()} | {:error, term()}
   def analyze_frequency(name) do
     path = Path.join(dir(), name)
 
     if File.exists?(path) do
-      Store.fetch_ok({:frequency_v1, name, Store.fingerprint(path)}, fn ->
-        Profile.analyze_frequency(path)
-      end)
+      AudioModeler.Telemetry.span(
+        [:audio_modeler, :ir, :frequency_characterize],
+        %{name: name},
+        fn ->
+          Store.fetch_ok({:frequency_v1, name, Store.fingerprint(path)}, fn ->
+            Profile.analyze_frequency(path)
+          end)
+        end
+      )
     else
       {:error, :not_found}
     end
   end
 
   @doc "Returns just the suggested EQ (bands + summary) for the IR `name`."
-  @spec eq(String.t()) :: {:ok, map()} | {:error, term()}
+  @spec eq(String.t()) :: {:ok, AudioModeler.IR.EQ.Suggestion.t()} | {:error, term()}
   def eq(name) do
     path = Path.join(dir(), name)
 
     if File.exists?(path) do
-      Store.fetch_ok({:eq_summary_v2, name, Store.fingerprint(path)}, fn ->
-        with {:ok, ir} <- AudioModeler.IR.Loader.load(path) do
-          bands = AudioModeler.IR.Bands.analyze(ir)
-          {:ok, AudioModeler.IR.EQ.suggest(bands)}
-        end
+      AudioModeler.Telemetry.span([:audio_modeler, :ir, :eq_characterize], %{name: name}, fn ->
+        Store.fetch_ok({:eq_summary_v2, name, Store.fingerprint(path)}, fn ->
+          with {:ok, ir} <- AudioModeler.IR.Loader.load(path) do
+            bands = AudioModeler.IR.Bands.analyze(ir)
+            {:ok, AudioModeler.IR.EQ.suggest(bands)}
+          end
+        end)
       end)
     else
       {:error, :not_found}

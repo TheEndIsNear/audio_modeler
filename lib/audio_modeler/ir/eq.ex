@@ -15,6 +15,22 @@ defmodule AudioModeler.IR.EQ do
   intended as a starting point, not a mastering-grade correction.
   """
 
+  defmodule Suggestion do
+    @moduledoc "A complete EQ suggestion containing bands and cutoff filters."
+
+    @enforce_keys [:bands, :hpf, :lpf, :summary]
+    defstruct [:bands, :hpf, :lpf, :summary]
+
+    @type t :: %__MODULE__{
+            bands: [AudioModeler.Filter.Band.t()],
+            hpf: AudioModeler.Filter.Cut.t(),
+            lpf: AudioModeler.Filter.Cut.t(),
+            summary: String.t()
+          }
+  end
+
+  @type t :: Suggestion.t()
+
   @doc """
   Produces EQ suggestions from the output of `AudioModeler.IR.Bands.analyze/2`.
 
@@ -29,12 +45,7 @@ defmodule AudioModeler.IR.EQ do
       otherwise it stays off (but available) so the air isn't needlessly dulled
     * `:summary` – one-line overview of the room's tonal tendency
   """
-  @spec suggest([map()]) :: %{
-          bands: [AudioModeler.Filter.Band.t()],
-          hpf: AudioModeler.Filter.Cut.t(),
-          lpf: AudioModeler.Filter.Cut.t(),
-          summary: String.t()
-        }
+  @spec suggest([AudioModeler.IR.Bands.Band.t()]) :: Suggestion.t()
   def suggest(bands) when is_list(bands) do
     rts = bands |> Enum.map(& &1.rt60) |> Enum.reject(&is_nil/1)
     avg_rt = if rts == [], do: nil, else: Enum.sum(rts) / length(rts)
@@ -44,7 +55,7 @@ defmodule AudioModeler.IR.EQ do
       |> Enum.map(&evaluate(&1, avg_rt))
       |> Enum.reject(&is_nil/1)
 
-    %{
+    %Suggestion{
       bands: suggestions,
       hpf: suggest_hpf(bands, avg_rt),
       lpf: suggest_lpf(bands, avg_rt),
@@ -84,13 +95,16 @@ defmodule AudioModeler.IR.EQ do
 
   defp ratio_of(nil, _avg_rt), do: 1.0
   defp ratio_of(_band, nil), do: 1.0
-  defp ratio_of(%{rt60: nil}, _avg_rt), do: 1.0
-  defp ratio_of(%{rt60: rt}, avg_rt), do: rt / max(avg_rt, 1.0e-6)
+  defp ratio_of(%AudioModeler.IR.Bands.Band{rt60: nil}, _avg_rt), do: 1.0
+  defp ratio_of(%AudioModeler.IR.Bands.Band{rt60: rt}, avg_rt), do: rt / max(avg_rt, 1.0e-6)
 
-  defp evaluate(%{rt60: nil}, _avg_rt), do: nil
+  defp evaluate(%AudioModeler.IR.Bands.Band{rt60: nil}, _avg_rt), do: nil
   defp evaluate(_band, nil), do: nil
 
-  defp evaluate(%{center: center, rt60: rt, energy_db: energy_db}, avg_rt) do
+  defp evaluate(
+         %AudioModeler.IR.Bands.Band{center: center, rt60: rt, energy_db: energy_db},
+         avg_rt
+       ) do
     ratio = rt / max(avg_rt, 1.0e-6)
 
     excess_cut =

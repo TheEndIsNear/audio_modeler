@@ -11,6 +11,7 @@ defmodule AudioModeler.Auralize.Source do
   trimmed to a bounded length, and peak-normalized.
   """
 
+  alias AudioModeler.Auralize.SourceDescription
   alias AudioModeler.Auralize.Synth
   alias AudioModeler.IR.Loader
 
@@ -22,12 +23,12 @@ defmodule AudioModeler.Auralize.Source do
   @spec dir() :: Path.t()
   def dir, do: Application.app_dir(:audio_modeler, "priv/data/sources")
 
-  @doc "The synthesized sources (`%{id, name, desc}` maps)."
-  @spec synthetic() :: [map()]
+  @doc "The synthesized sources."
+  @spec synthetic() :: [SourceDescription.t()]
   def synthetic, do: Synth.sources()
 
-  @doc "Uploaded sources as `%{id, name, desc}` maps, sorted by name."
-  @spec uploaded() :: [map()]
+  @doc "Uploaded sources, sorted by name."
+  @spec uploaded() :: [SourceDescription.t()]
   def uploaded do
     case File.ls(dir()) do
       {:ok, files} ->
@@ -35,7 +36,7 @@ defmodule AudioModeler.Auralize.Source do
         |> Enum.filter(&String.ends_with?(String.downcase(&1), ".wav"))
         |> Enum.sort()
         |> Enum.map(fn name ->
-          %{id: @prefix <> name, name: pretty(name), desc: "Uploaded audio"}
+          %SourceDescription{id: @prefix <> name, name: pretty(name), desc: "Uploaded audio"}
         end)
 
       {:error, _} ->
@@ -44,7 +45,7 @@ defmodule AudioModeler.Auralize.Source do
   end
 
   @doc "All selectable sources: synthesized first, then uploaded."
-  @spec all() :: [map()]
+  @spec all() :: [SourceDescription.t()]
   def all, do: synthetic() ++ uploaded()
 
   @doc "Whether `id` names a known synthesized or uploaded source."

@@ -14,6 +14,35 @@ defmodule AudioModeler.IR.Profile do
   alias AudioModeler.IR.Metrics
   alias AudioModeler.IR.Spectrogram
 
+  defmodule FrequencyAnalysis do
+    @moduledoc "A frequency-domain IR analysis result."
+
+    alias AudioModeler.IR.Bands
+    alias AudioModeler.IR.EQ
+    alias AudioModeler.IR.Spectrogram
+
+    @enforce_keys [:name, :sample_rate, :nyquist, :bands, :eq, :spectrogram]
+    defstruct [:name, :sample_rate, :nyquist, :bands, :eq, :spectrogram]
+
+    @type t :: %__MODULE__{
+            name: String.t(),
+            sample_rate: pos_integer(),
+            nyquist: pos_integer(),
+            bands: [Bands.Band.t()],
+            eq: EQ.t(),
+            spectrogram: Spectrogram.Result.t()
+          }
+  end
+
+  defmodule Point do
+    @moduledoc "A downsampled chart point."
+
+    @enforce_keys [:t, :v]
+    defstruct [:t, :v]
+
+    @type t :: %__MODULE__{t: float(), v: float()}
+  end
+
   defstruct [
     :name,
     :path,
@@ -67,14 +96,14 @@ defmodule AudioModeler.IR.Profile do
   Returns `{:ok, map}` with `:name`, `:sample_rate`, octave `:bands`, the EQ
   advisor output (`:eq`), and a `:spectrogram` heatmap.
   """
-  @spec analyze_frequency(Path.t()) :: {:ok, map()} | {:error, term()}
+  @spec analyze_frequency(Path.t()) :: {:ok, FrequencyAnalysis.t()} | {:error, term()}
   def analyze_frequency(path) do
     with {:ok, ir} <- Loader.load(path) do
       h = Loader.mono(ir)
       bands = Bands.analyze(h, ir.sample_rate)
 
       {:ok,
-       %{
+       %FrequencyAnalysis{
          name: Path.basename(path),
          sample_rate: ir.sample_rate,
          nyquist: div(ir.sample_rate, 2),
@@ -85,8 +114,8 @@ defmodule AudioModeler.IR.Profile do
     end
   end
 
-  @doc "Downsamples a 1-D tensor into `[%{t: ms, v: value}]` points for charts."
-  @spec downsample(Nx.Tensor.t(), pos_integer(), keyword()) :: [map()]
+  @doc "Downsamples a 1-D tensor into `Profile.Point` chart points."
+  @spec downsample(Nx.Tensor.t(), pos_integer(), keyword()) :: [Point.t()]
   def downsample(tensor, sample_rate, _opts \\ []) do
     frames = Nx.size(tensor)
     step = max(div(frames, @display_points), 1)
@@ -96,7 +125,9 @@ defmodule AudioModeler.IR.Profile do
 
     values
     |> Enum.with_index()
-    |> Enum.map(fn {v, i} -> %{t: i * step / sample_rate * 1000.0, v: v} end)
+    |> Enum.map(fn {v, i} ->
+      %Point{t: i * step / sample_rate * 1000.0, v: v}
+    end)
   end
 
   # Produce short human-readable notes about the room's character.
@@ -107,10 +138,10 @@ defmodule AudioModeler.IR.Profile do
     |> Enum.reverse()
   end
 
-  defp reverb_note(notes, %{t30: %{seconds: nil}}),
+  defp reverb_note(notes, %Decay.Times{t30: %Decay.Fit{seconds: nil}}),
     do: ["Reverb time could not be reliably estimated." | notes]
 
-  defp reverb_note(notes, %{t30: %{seconds: t30}}) do
+  defp reverb_note(notes, %Decay.Times{t30: %Decay.Fit{seconds: t30}}) do
     note =
       cond do
         t30 < 0.3 -> "Very short reverberation (#{fmt(t30)} s) — a dry, well-damped space."

@@ -17,6 +17,21 @@ defmodule AudioModeler.IR.Bands do
 
   import Nx.Defn
 
+  defmodule Band do
+    @moduledoc "A computed octave-band result."
+
+    @enforce_keys [:center, :rt60, :reliable?, :r2, :energy_db]
+    defstruct [:center, :rt60, :reliable?, :r2, :energy_db]
+
+    @type t :: %__MODULE__{
+            center: float(),
+            rt60: float() | nil,
+            reliable?: boolean(),
+            r2: float(),
+            energy_db: float()
+          }
+  end
+
   @centers [63, 125, 250, 500, 1000, 2000, 4000, 8000, 16_000]
   @root2 :math.sqrt(2)
 
@@ -34,7 +49,7 @@ defmodule AudioModeler.IR.Bands do
     * `:reliable?` – whether the decay fit met the confidence threshold
     * `:energy_db` – band energy relative to the loudest band (dB, ≤ 0)
   """
-  @spec analyze(Nx.Tensor.t(), pos_integer()) :: [map()]
+  @spec analyze(Nx.Tensor.t(), pos_integer()) :: [Band.t()]
   def analyze(h, sample_rate) do
     nyquist = sample_rate / 2.0
     usable = Enum.filter(@centers, fn c -> c * @root2 < nyquist end)
@@ -65,7 +80,7 @@ defmodule AudioModeler.IR.Bands do
       reliable? = r_squared >= 0.95 and min <= -30.0
       seconds = if rt > 0.0 and rt < 60.0, do: rt, else: nil
 
-      %{
+      %Band{
         center: center,
         rt60: seconds,
         reliable?: reliable?,
@@ -76,7 +91,7 @@ defmodule AudioModeler.IR.Bands do
   end
 
   @doc "Analyzes octave bands directly from a loaded IR (mono mix)."
-  @spec analyze(AudioModeler.IR.Loader.t()) :: [map()]
+  @spec analyze(AudioModeler.IR.Loader.t()) :: [Band.t()]
   def analyze(%AudioModeler.IR.Loader{} = ir) do
     analyze(AudioModeler.IR.Loader.mono(ir), ir.sample_rate)
   end

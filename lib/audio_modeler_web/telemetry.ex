@@ -44,6 +44,39 @@ defmodule AudioModelerWeb.Telemetry do
         unit: {:native, :millisecond}
       ),
       sum("phoenix.socket_drain.count"),
+
+      # IR characterization
+      summary("audio_modeler.ir.characterize.stop.duration",
+        tags: [:name],
+        unit: {:native, :millisecond}
+      ),
+      summary("audio_modeler.ir.frequency_characterize.stop.duration",
+        tags: [:name],
+        unit: {:native, :millisecond}
+      ),
+      summary("audio_modeler.ir.eq_characterize.stop.duration",
+        tags: [:name],
+        unit: {:native, :millisecond}
+      ),
+      counter("audio_modeler.ir.characterize.exception.duration",
+        tags: [:name]
+      ),
+
+      # Auralize rendering and preparation
+      summary("audio_modeler.auralize.prepare.stop.duration",
+        tags: [:file, :source],
+        unit: {:native, :millisecond}
+      ),
+      summary("audio_modeler.auralize.render.stop.duration",
+        tags: [:file, :source, :variant],
+        unit: {:native, :millisecond}
+      ),
+      counter("audio_modeler.auralize.prepare.exception.duration",
+        tags: [:file, :source]
+      ),
+      counter("audio_modeler.auralize.render.exception.duration",
+        tags: [:file, :source, :variant]
+      ),
       summary("phoenix.channel_joined.duration",
         unit: {:native, :millisecond}
       ),

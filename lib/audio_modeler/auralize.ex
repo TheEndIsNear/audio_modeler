@@ -34,6 +34,38 @@ defmodule AudioModeler.Auralize do
   alias AudioModeler.IR.WavEncoder
   alias AudioModeler.Store
 
+  defmodule IRCore do
+    @moduledoc "Persistent FFT core data needed to reconstruct an auralized base."
+
+    @enforce_keys [:sr, :pad, :out_len, :ir_f]
+    defstruct [:sr, :pad, :out_len, :ir_f]
+
+    @type t :: %__MODULE__{
+            sr: pos_integer(),
+            pad: pos_integer(),
+            out_len: pos_integer(),
+            ir_f: binary()
+          }
+  end
+
+  defmodule Base do
+    @moduledoc "In-memory tensors shared across dry, wet, and EQ rendering."
+
+    @enforce_keys [:sr, :pad, :out_len, :dry, :dry_f, :ir_f, :wet, :scale]
+    defstruct [:sr, :pad, :out_len, :dry, :dry_f, :ir_f, :wet, :scale]
+
+    @type t :: %__MODULE__{
+            sr: pos_integer(),
+            pad: pos_integer(),
+            out_len: pos_integer(),
+            dry: Nx.Tensor.t(),
+            dry_f: Nx.Tensor.t(),
+            ir_f: Nx.Tensor.t(),
+            wet: Nx.Tensor.t(),
+            scale: float()
+          }
+  end
+
   @cache :auralize_cache
 
   @doc "Ensures the ETS cache table exists (called from the supervision tree)."
@@ -49,15 +81,21 @@ defmodule AudioModeler.Auralize do
   @spec base_wav(String.t(), String.t(), :dry | :wet) ::
           {:ok, binary()} | {:error, term()}
   def base_wav(file, source, variant) when variant in [:dry, :wet] do
-    with :ok <- validate(file, source) do
-      wav =
-        persistent_wav({:wav_v1, fp(file), source, variant}, fn ->
-          {:ok, base} = base(file, source)
-          encode_base(base, variant)
-        end)
+    AudioModeler.Telemetry.span(
+      [:audio_modeler, :auralize, :render],
+      %{file: file, source: source, variant: variant},
+      fn ->
+        with :ok <- validate(file, source) do
+          wav =
+            persistent_wav({:wav_v1, fp(file), source, variant}, fn ->
+              {:ok, base} = base(file, source)
+              encode_base(base, variant)
+            end)
 
-      {:ok, wav}
-    end
+          {:ok, wav}
+        end
+      end
+    )
   end
 
   @doc """
@@ -79,9 +117,15 @@ defmodule AudioModeler.Auralize do
         ) ::
           {:ok, binary()} | {:error, term()}
   def eq_wav(file, source, :suggested) do
-    with :ok <- validate(file, source) do
-      eq_wav(file, source, %AudioModeler.Filter.Spec{bands: suggested_bands(file)})
-    end
+    AudioModeler.Telemetry.span(
+      [:audio_modeler, :auralize, :render],
+      %{file: file, source: source, variant: :eq_suggested},
+      fn ->
+        with :ok <- validate(file, source) do
+          eq_wav(file, source, %AudioModeler.Filter.Spec{bands: suggested_bands(file)})
+        end
+      end
+    )
   end
 
   def eq_wav(file, source, bands) when is_list(bands) do
@@ -89,18 +133,24 @@ defmodule AudioModeler.Auralize do
   end
 
   def eq_wav(file, source, %AudioModeler.Filter.Spec{} = spec) do
-    with :ok <- validate(file, source) do
-      spec = normalize_spec(spec)
-      key = encode_spec(spec)
+    AudioModeler.Telemetry.span(
+      [:audio_modeler, :auralize, :render],
+      %{file: file, source: source, variant: :eq},
+      fn ->
+        with :ok <- validate(file, source) do
+          spec = normalize_spec(spec)
+          key = encode_spec(spec)
 
-      wav =
-        persistent_wav({:eq_wav_v1, fp(file), source, key}, fn ->
-          {:ok, base} = base(file, source)
-          render_eq(base, spec)
-        end)
+          wav =
+            persistent_wav({:eq_wav_v1, fp(file), source, key}, fn ->
+              {:ok, base} = base(file, source)
+              render_eq(base, spec)
+            end)
 
-      {:ok, wav}
-    end
+          {:ok, wav}
+        end
+      end
+    )
   end
 
   @doc "Whether the dry/wet variants of `{file, source}` are already cached."
@@ -140,12 +190,18 @@ defmodule AudioModeler.Auralize do
   """
   @spec prepare(String.t(), String.t()) :: :ok | {:error, term()}
   def prepare(file, source) do
-    with :ok <- validate(file, source),
-         {:ok, _} <- base_wav(file, source, :dry),
-         {:ok, _} <- base_wav(file, source, :wet),
-         {:ok, _} <- eq_wav(file, source, :suggested) do
-      :ok
-    end
+    AudioModeler.Telemetry.span(
+      [:audio_modeler, :auralize, :prepare],
+      %{file: file, source: source},
+      fn ->
+        with :ok <- validate(file, source),
+             {:ok, _} <- base_wav(file, source, :dry),
+             {:ok, _} <- base_wav(file, source, :wet),
+             {:ok, _} <- eq_wav(file, source, :suggested) do
+          :ok
+        end
+      end
+    )
   end
 
   @doc """
@@ -165,7 +221,7 @@ defmodule AudioModeler.Auralize do
 
     Store.fetch({:suggested_bands_v1, file, Store.fingerprint(path)}, fn ->
       case Loader.load(path) do
-        {:ok, ir} -> ir |> Bands.analyze() |> EQ.suggest() |> Map.fetch!(:bands)
+        {:ok, ir} -> ir |> Bands.analyze() |> EQ.suggest() |> then(& &1.bands)
         {:error, _} -> []
       end
     end)
@@ -315,12 +371,17 @@ defmodule AudioModeler.Auralize do
         ir_f = cached_ir_fft(file, h, pad)
 
         {:ok,
-         %{sr: sr, pad: pad, out_len: out_len, ir_f: IO.iodata_to_binary(Nx.serialize(ir_f))}}
+         %IRCore{
+           sr: sr,
+           pad: pad,
+           out_len: out_len,
+           ir_f: IO.iodata_to_binary(Nx.serialize(ir_f))
+         }}
       end
     end)
   end
 
-  defp assemble_base(source, %{sr: sr, pad: pad, out_len: out_len, ir_f: ir_f_bin}) do
+  defp assemble_base(source, %IRCore{sr: sr, pad: pad, out_len: out_len, ir_f: ir_f_bin}) do
     ir_f = Nx.backend_copy(Nx.deserialize(ir_f_bin))
     dry = cached_dry(source, sr)
     dry_f = cached_dry_fft(source, dry, sr, pad)
@@ -329,7 +390,7 @@ defmodule AudioModeler.Auralize do
     wet = trim(Nx.real(Nx.ifft(wet_f)), out_len)
     wet_peak = wet |> Nx.abs() |> Nx.reduce_max() |> Nx.to_number() |> max(1.0e-9)
 
-    %{
+    %Base{
       sr: sr,
       pad: pad,
       out_len: out_len,

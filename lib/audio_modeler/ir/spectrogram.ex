@@ -16,6 +16,22 @@ defmodule AudioModeler.IR.Spectrogram do
   @hop 128
   @max_frames 140
   @freq_rows 64
+
+  defmodule Result do
+    @moduledoc "A computed time-frequency spectrogram."
+
+    @enforce_keys [:cells, :freqs, :times, :rows, :cols]
+    defstruct [:cells, :freqs, :times, :rows, :cols]
+
+    @type t :: %__MODULE__{
+            cells: [[float()]],
+            freqs: [float()],
+            times: [float()],
+            rows: pos_integer(),
+            cols: pos_integer()
+          }
+  end
+
   @hann_step 2.0 * :math.pi() / (@frame - 1)
 
   @doc """
@@ -29,7 +45,7 @@ defmodule AudioModeler.IR.Spectrogram do
     * `:times` – start time (ms) for each column
     * `:rows` / `:cols` – matrix dimensions
   """
-  @spec compute(Nx.Tensor.t(), pos_integer()) :: map()
+  @spec compute(Nx.Tensor.t(), pos_integer()) :: Result.t()
   def compute(h, sample_rate) do
     n = Nx.size(h)
 
@@ -59,7 +75,7 @@ defmodule AudioModeler.IR.Spectrogram do
 
     times = Enum.map(starts, fn s -> Float.round(s / sample_rate * 1000.0, 1) end)
 
-    %{
+    %Result{
       cells: cells,
       freqs: freqs,
       times: times,
@@ -69,7 +85,7 @@ defmodule AudioModeler.IR.Spectrogram do
   end
 
   @doc "Spectrogram computed directly from a loaded IR (mono mix)."
-  @spec compute(AudioModeler.IR.Loader.t()) :: map()
+  @spec compute(AudioModeler.IR.Loader.t()) :: Result.t()
   def compute(%AudioModeler.IR.Loader{} = ir) do
     compute(AudioModeler.IR.Loader.mono(ir), ir.sample_rate)
   end
