@@ -27,6 +27,7 @@ import topbar from "../vendor/topbar"
 import EqGraph from "./eq_graph"
 import EqPlayer from "./eq_player"
 import LiveAuralize from "./live_auralize"
+import SpectrumAnalyzer from "./spectrum_analyzer"
 
 // Keep one audio source active at a time across native <audio> players and
 // LiveView pages. Starting another player pauses all other native players.
@@ -54,7 +55,7 @@ const csrfToken = document.querySelector("meta[name='csrf-token']").getAttribute
 const liveSocket = new LiveSocket("/live", Socket, {
   longPollFallbackMs: 2500,
   params: {_csrf_token: csrfToken},
-  hooks: {...colocatedHooks, EqGraph, EqPlayer, LiveAuralize},
+  hooks: {...colocatedHooks, EqGraph, EqPlayer, LiveAuralize, SpectrumAnalyzer},
 })
 
 // Show progress bar on live navigation and form submits

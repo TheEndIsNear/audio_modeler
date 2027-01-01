@@ -26,8 +26,11 @@ const EqPlayer = {
   mounted() {
     this.eqNodes = []
     this.started = false
+    this.spectrumFrame = null
     this.onPlay = () => this.ensureGraph()
+    this.onPause = () => this.stopSpectrum()
     this.el.addEventListener("play", this.onPlay)
+    this.el.addEventListener("pause", this.onPause)
   },
 
   updated() {
@@ -38,8 +41,26 @@ const EqPlayer = {
 
   destroyed() {
     this.el.removeEventListener("play", this.onPlay)
+    this.el.removeEventListener("pause", this.onPause)
+    if (this.spectrumFrame) cancelAnimationFrame(this.spectrumFrame)
     if (this.ctx) this.ctx.close()
     this.ctx = null
+  },
+
+  stopSpectrum() {
+    if (this.spectrumFrame) cancelAnimationFrame(this.spectrumFrame)
+    this.spectrumFrame = null
+    this.dispatchSpectrumStop()
+  },
+
+  dispatchSpectrumStart() {
+    window.dispatchEvent(new CustomEvent("eq-spectrum:start", {
+      detail: {beforeAnalyser: this.beforeAnalyser, analyser: this.analyser},
+    }))
+  },
+
+  dispatchSpectrumStop() {
+    window.dispatchEvent(new CustomEvent("eq-spectrum:stop"))
   },
 
   ensureGraph() {
@@ -51,11 +72,18 @@ const EqPlayer = {
     const Ctx = window.AudioContext || window.webkitAudioContext
     this.ctx = new Ctx()
     this.source = this.ctx.createMediaElementSource(this.el)
+    this.analyser = this.ctx.createAnalyser()
+    this.analyser.fftSize = 2048
+    this.analyser.smoothingTimeConstant = 0.82
+    this.beforeAnalyser = this.ctx.createAnalyser()
+    this.beforeAnalyser.fftSize = 2048
+    this.beforeAnalyser.smoothingTimeConstant = 0.82
     this.out = this.ctx.createGain()
     this.out.connect(this.ctx.destination)
     this.rebuild(this.specEntries())
     this.ctx.resume()
     this.started = true
+    this.dispatchSpectrumStart()
   },
 
   spec() {
@@ -118,12 +146,19 @@ const EqPlayer = {
       return f
     })
 
+    this.source.disconnect()
+    this.source.connect(this.beforeAnalyser)
+
     let prev = this.source
     for (const n of this.eqNodes) {
       prev.connect(n)
       prev = n
     }
-    prev.connect(this.out)
+
+    // The analyser sits after the EQ chain, so it reports the audible,
+    // filtered spectrum. It also keeps the graph connected to the destination.
+    prev.connect(this.analyser)
+    this.analyser.connect(this.out)
   },
 }
 

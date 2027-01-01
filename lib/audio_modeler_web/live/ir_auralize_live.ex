@@ -396,6 +396,8 @@ defmodule AudioModelerWeb.IRAuralizeLive do
                     data_eq={live_spec_json(@eq_bands, @hpf, @lpf)}
                   />
                 </div>
+
+                <.spectrum_analyzer />
               <% end %>
 
               <.filter_strip hpf={@hpf} lpf={@lpf} />
@@ -567,6 +569,44 @@ defmodule AudioModelerWeb.IRAuralizeLive do
   defp source_upload_error(:not_accepted), do: "Only .wav files are accepted."
   defp source_upload_error(:too_many_files), do: "Only one file at a time."
   defp source_upload_error(other), do: to_string(other)
+
+  defp spectrum_analyzer(assigns) do
+    ~H"""
+    <div
+      id="frequency-spectrum"
+      phx-hook="SpectrumAnalyzer"
+      class="rounded-xl border border-base-300 bg-base-100 p-4"
+    >
+      <div class="mb-3 flex items-start justify-between gap-4">
+        <div>
+          <h3 class="text-sm font-semibold">Live Frequency Spectrum</h3>
+          <p class="mt-0.5 text-[11px] opacity-50">
+            Unfiltered and filtered playback spectra compared with the active EQ response.
+          </p>
+        </div>
+        <span class="rounded-full bg-base-200 px-2 py-1 text-[10px] font-medium opacity-70">
+          20 Hz–20 kHz
+        </span>
+      </div>
+      <canvas
+        id="frequency-spectrum-canvas"
+        class="block h-[220px] w-full rounded-lg bg-slate-950 ring-1 ring-slate-800"
+        aria-label="Live frequency spectrum and EQ response"
+      ></canvas>
+      <div class="mt-2 flex flex-wrap gap-4 text-[11px] opacity-60">
+        <span class="inline-flex items-center gap-1.5">
+          <span class="h-0.5 w-4 bg-sky-400"></span> Unfiltered audio
+        </span>
+        <span class="inline-flex items-center gap-1.5">
+          <span class="h-0.5 w-4 bg-orange-400"></span> Filtered audio
+        </span>
+        <span class="inline-flex items-center gap-1.5">
+          <span class="h-0.5 w-4 bg-green-400"></span> EQ transfer response
+        </span>
+      </div>
+    </div>
+    """
+  end
 
   attr :title, :string, required: true
   attr :subtitle, :string, required: true

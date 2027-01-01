@@ -161,6 +161,15 @@ defmodule AudioModelerWeb.IRAuralizeLiveTest do
     assert has_element?(view, "#player-dry-clicks[loop]")
   end
 
+  test "renders the live frequency spectrum panel", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/ir/auralize?file=#{@ir}")
+
+    assert has_element?(view, "#frequency-spectrum[phx-hook=\"SpectrumAnalyzer\"]")
+    assert has_element?(view, "#frequency-spectrum-canvas")
+    assert has_element?(view, "#frequency-spectrum", "Unfiltered audio")
+    assert has_element?(view, "#frequency-spectrum", "Filtered audio")
+  end
+
   test "renders the live mic hook with the IR and live EQ attributes", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/ir/auralize?file=#{@ir}")
 
