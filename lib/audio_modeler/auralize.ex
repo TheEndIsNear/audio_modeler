@@ -66,25 +66,29 @@ defmodule AudioModeler.Auralize do
   `eq` is one of:
 
     * `:suggested` – use the suggested correction (peaking bands, no HPF/LPF),
-    * a list of `%{center, gain_db, q}` bands, or
-    * a full spec map `%{bands: [...], hpf: nil | number, lpf: nil | number}`.
+    * a list of `AudioModeler.Filter.Band` structs, or
+    * a `AudioModeler.Filter.Spec` struct.
 
   Bands carrying `on: false` are bypassed. An empty/no-op spec renders
   identically to the plain in-room variant.
   """
-  @spec eq_wav(String.t(), String.t(), :suggested | [map()] | map()) ::
+  @spec eq_wav(
+          String.t(),
+          String.t(),
+          :suggested | [AudioModeler.Filter.Band.t()] | AudioModeler.Filter.Spec.t()
+        ) ::
           {:ok, binary()} | {:error, term()}
   def eq_wav(file, source, :suggested) do
     with :ok <- validate(file, source) do
-      eq_wav(file, source, %{bands: suggested_bands(file), hpf: nil, lpf: nil})
+      eq_wav(file, source, %AudioModeler.Filter.Spec{bands: suggested_bands(file)})
     end
   end
 
   def eq_wav(file, source, bands) when is_list(bands) do
-    eq_wav(file, source, %{bands: bands, hpf: nil, lpf: nil})
+    eq_wav(file, source, %AudioModeler.Filter.Spec{bands: bands})
   end
 
-  def eq_wav(file, source, spec) when is_map(spec) do
+  def eq_wav(file, source, %AudioModeler.Filter.Spec{} = spec) do
     with :ok <- validate(file, source) do
       spec = normalize_spec(spec)
       key = encode_spec(spec)
@@ -144,8 +148,18 @@ defmodule AudioModeler.Auralize do
     end
   end
 
-  @doc "The suggested EQ bands for `file` (`[%{center, gain_db, q}]`)."
-  @spec suggested_bands(String.t()) :: [map()]
+  @doc """
+  Returns the suggested EQ bands for `file` as `AudioModeler.Filter.Band` structs.
+
+  Results are cached by the IR file fingerprint.
+
+  ## Example
+
+      iex> is_list(AudioModeler.Auralize.suggested_bands("missing.wav"))
+      true
+
+  """
+  @spec suggested_bands(String.t()) :: [AudioModeler.Filter.Band.t()]
   def suggested_bands(file) do
     path = Path.join(IR.dir(), file)
 
@@ -158,24 +172,38 @@ defmodule AudioModeler.Auralize do
   end
 
   @doc """
-  Encodes EQ bands into a compact `center:gain:q:on,...` string (`on` is `1`/`0`)
-  for URLs and cache keys.
+  Encodes `AudioModeler.Filter.Band` structs into a compact
+  `center:gain:q:on,...` string (`on` is `1`/`0`) for URLs and cache keys.
+
+  ## Examples
+
+      iex> band = %AudioModeler.Filter.Band{center: 250, gain_db: -3.0, q: 1.0, on: true}
+      iex> AudioModeler.Auralize.encode_eq([band])
+      "250:-3:1:1"
+
   """
-  @spec encode_eq([map()]) :: String.t()
+  @spec encode_eq([AudioModeler.Filter.Band.t()]) :: String.t()
   def encode_eq(bands) do
     bands
     |> Enum.sort_by(& &1.center)
     |> Enum.map_join(",", fn b ->
-      on = if Map.get(b, :on, true), do: "1", else: "0"
+      on = if b.on, do: "1", else: "0"
       "#{b.center}:#{trim_float(b.gain_db)}:#{trim_float(b.q)}:#{on}"
     end)
   end
 
   @doc """
-  Parses a `center:gain:q[:on],...` string back into validated EQ bands. The
-  `on` flag is optional and defaults to enabled.
+  Parses a `center:gain:q[:on],...` string into validated
+  `AudioModeler.Filter.Band` structs. The `on` flag is optional and defaults to enabled.
+
+  ## Examples
+
+      iex> [band] = AudioModeler.Auralize.parse_eq("250:-99:50")
+      iex> {band.center, band.gain_db, band.q, band.on}
+      {250, -12.0, 8.0, true}
+
   """
-  @spec parse_eq(String.t() | nil) :: [map()]
+  @spec parse_eq(String.t() | nil) :: [AudioModeler.Filter.Band.t()]
   def parse_eq(nil), do: []
   def parse_eq(""), do: []
 
@@ -194,7 +222,7 @@ defmodule AudioModeler.Auralize do
           on = rest != ["0"]
 
           [
-            %{
+            %AudioModeler.Filter.Band{
               center: center,
               gain_db: clamp(gain, -12.0, 12.0),
               q: clamp(q_val, 0.3, 8.0),
@@ -210,18 +238,28 @@ defmodule AudioModeler.Auralize do
     end
   end
 
-  @doc "Encodes a full EQ spec (bands + HPF + LPF) into a cache-key string."
-  @spec encode_spec(map()) :: String.t()
+  @doc """
+  Encodes a `AudioModeler.Filter.Spec` (bands + HPF + LPF) into a cache-key string.
+
+  ## Examples
+
+      iex> spec = %AudioModeler.Filter.Spec{hpf: 80.0, lpf: 16_000.0}
+      iex> AudioModeler.Auralize.encode_spec(spec)
+      "|h80|l16000"
+
+  """
+
+  @spec encode_spec(AudioModeler.Filter.Spec.t()) :: String.t()
   def encode_spec(spec) do
     spec = normalize_spec(spec)
-    "#{encode_eq(spec.bands)}|h#{spec.hpf}|l#{spec.lpf}"
+    "#{encode_eq(spec.bands)}|h#{trim_float(spec.hpf)}|l#{trim_float(spec.lpf)}"
   end
 
-  defp normalize_spec(spec) do
-    %{
-      bands: Map.get(spec, :bands, []),
-      hpf: clamp_freq(Map.get(spec, :hpf), 20.0, 2000.0),
-      lpf: clamp_freq(Map.get(spec, :lpf), 500.0, 20_000.0)
+  defp normalize_spec(%AudioModeler.Filter.Spec{} = spec) do
+    %AudioModeler.Filter.Spec{
+      bands: spec.bands,
+      hpf: clamp_freq(spec.hpf, 20.0, 2000.0),
+      lpf: clamp_freq(spec.lpf, 500.0, 20_000.0)
     }
   end
 
@@ -414,9 +452,12 @@ defmodule AudioModeler.Auralize do
 
   defp clamp(v, lo, hi), do: v |> max(lo) |> min(hi)
 
+  defp trim_float(nil), do: "nil"
+
   defp trim_float(v) do
     v
-    |> Float.round(2)
-    |> Float.to_string()
+    |> :erlang.float_to_binary(decimals: 2)
+    |> String.trim_trailing("0")
+    |> String.trim_trailing(".")
   end
 end

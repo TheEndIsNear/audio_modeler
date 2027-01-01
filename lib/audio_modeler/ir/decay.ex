@@ -163,7 +163,7 @@ defmodule AudioModeler.IR.Decay do
     reverberation_times(Loader.mono(ir), ir.sample_rate)
   end
 
-  defp decay_seconds(nil, _sample_rate), do: nil
+  @spec decay_seconds(float(), pos_integer()) :: nil | float()
   defp decay_seconds(slope, _sample_rate) when slope >= 0.0, do: nil
 
   defp decay_seconds(slope, sample_rate) do

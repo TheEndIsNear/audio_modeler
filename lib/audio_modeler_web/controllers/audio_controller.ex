@@ -33,7 +33,7 @@ defmodule AudioModelerWeb.AudioController do
         str -> Auralize.parse_eq(str)
       end
 
-    %{
+    %AudioModeler.Filter.Spec{
       bands: bands,
       hpf: parse_freq(Map.get(params, "hpf")),
       lpf: parse_freq(Map.get(params, "lpf"))

@@ -298,7 +298,9 @@ defmodule AudioModelerWeb.IRFrequencyLive do
 
   # Composite biquad magnitude (dB) at a frequency, matching the auralized audio.
   defp total_gain_at(bands, freq) do
-    coeffs = AudioModeler.Biquad.spec_coefficients(%{bands: bands, hpf: nil, lpf: nil})
+    coeffs =
+      AudioModeler.Biquad.spec_coefficients(%AudioModeler.Filter.Spec{bands: bands})
+
     AudioModeler.Biquad.magnitude_db(coeffs, freq)
   end
 

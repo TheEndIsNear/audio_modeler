@@ -53,8 +53,8 @@ defmodule AudioModelerWeb.IRAuralizeLive do
       |> assign(:eq_bands, [])
       |> assign(:suggested, [])
       |> assign(:band_seq, 0)
-      |> assign(:hpf, %{on: false, freq: 80.0})
-      |> assign(:lpf, %{on: false, freq: 16_000.0})
+      |> assign(:hpf, %AudioModeler.Filter.Cut{on: false, freq: 80.0})
+      |> assign(:lpf, %AudioModeler.Filter.Cut{on: false, freq: 16_000.0})
       |> assign(:eq_summary, nil)
       |> assign(:rendering, false)
       |> assign(:rendering_key, nil)
@@ -138,16 +138,16 @@ defmodule AudioModelerWeb.IRAuralizeLive do
     id = to_int(id)
 
     bands =
-      Enum.map(socket.assigns.eq_bands, fn band ->
-        if band.id == id do
-          %{
+      Enum.map(socket.assigns.eq_bands, fn
+        %AudioModeler.Filter.Band{} = band when band.id == id ->
+          %AudioModeler.Filter.Band{
             band
             | gain_db: clamp(to_float(g), -12.0, 12.0),
               center: round(clamp(to_float(c), 20.0, 20_000.0))
           }
-        else
+
+        %AudioModeler.Filter.Band{} = band ->
           band
-        end
       end)
 
     {:noreply, assign(socket, :eq_bands, bands)}
@@ -157,8 +157,12 @@ defmodule AudioModelerWeb.IRAuralizeLive do
     id = to_int(id)
 
     bands =
-      Enum.map(socket.assigns.eq_bands, fn band ->
-        if band.id == id, do: %{band | on: not band.on}, else: band
+      Enum.map(socket.assigns.eq_bands, fn
+        %AudioModeler.Filter.Band{} = band when band.id == id ->
+          %AudioModeler.Filter.Band{band | on: not band.on}
+
+        %AudioModeler.Filter.Band{} = band ->
+          band
       end)
 
     {:noreply, assign(socket, :eq_bands, bands)}
@@ -180,7 +184,10 @@ defmodule AudioModelerWeb.IRAuralizeLive do
       if Enum.any?(socket.assigns.eq_bands, &(&1.center == center)) do
         socket.assigns.eq_bands
       else
-        [%{id: id, center: center, gain_db: -3.0, q: 1.4, on: true} | socket.assigns.eq_bands]
+        [
+          %AudioModeler.Filter.Band{id: id, center: center, gain_db: -3.0, q: 1.4, on: true}
+          | socket.assigns.eq_bands
+        ]
         |> Enum.sort_by(& &1.center)
       end
 
@@ -191,16 +198,22 @@ defmodule AudioModelerWeb.IRAuralizeLive do
     {:noreply,
      socket
      |> assign(:eq_bands, socket.assigns.suggested)
-     |> assign(:hpf, %{on: false, freq: 80.0})
-     |> assign(:lpf, %{on: false, freq: 16_000.0})}
+     |> assign(:hpf, %AudioModeler.Filter.Cut{on: false, freq: 80.0})
+     |> assign(:lpf, %AudioModeler.Filter.Cut{on: false, freq: 16_000.0})}
   end
 
   def handle_event("toggle_hpf", _params, socket) do
-    {:noreply, update(socket, :hpf, &%{&1 | on: not &1.on})}
+    {:noreply,
+     update(socket, :hpf, fn %AudioModeler.Filter.Cut{} = cut ->
+       %AudioModeler.Filter.Cut{cut | on: not cut.on}
+     end)}
   end
 
   def handle_event("toggle_lpf", _params, socket) do
-    {:noreply, update(socket, :lpf, &%{&1 | on: not &1.on})}
+    {:noreply,
+     update(socket, :lpf, fn %AudioModeler.Filter.Cut{} = cut ->
+       %AudioModeler.Filter.Cut{cut | on: not cut.on}
+     end)}
   end
 
   def handle_event("toggle_loop", _params, socket) do
@@ -208,11 +221,17 @@ defmodule AudioModelerWeb.IRAuralizeLive do
   end
 
   def handle_event("set_hpf", %{"value" => v}, socket) do
-    {:noreply, update(socket, :hpf, &%{&1 | freq: clamp(to_float(v), 20.0, 2000.0)})}
+    {:noreply,
+     update(socket, :hpf, fn %AudioModeler.Filter.Cut{} = cut ->
+       %AudioModeler.Filter.Cut{cut | freq: clamp(to_float(v), 20.0, 2000.0)}
+     end)}
   end
 
   def handle_event("set_lpf", %{"value" => v}, socket) do
-    {:noreply, update(socket, :lpf, &%{&1 | freq: clamp(to_float(v), 500.0, 20_000.0)})}
+    {:noreply,
+     update(socket, :lpf, fn %AudioModeler.Filter.Cut{} = cut ->
+       %AudioModeler.Filter.Cut{cut | freq: clamp(to_float(v), 500.0, 20_000.0)}
+     end)}
   end
 
   @impl true
@@ -241,7 +260,14 @@ defmodule AudioModelerWeb.IRAuralizeLive do
           eq.bands
           |> Enum.with_index(1)
           |> Enum.map(fn {b, i} ->
-            b |> Map.take([:center, :gain_db, :q]) |> Map.merge(%{id: i, on: true})
+            %AudioModeler.Filter.Band{
+              id: i,
+              center: b.center,
+              gain_db: b.gain_db,
+              q: b.q,
+              reason: b.reason,
+              on: true
+            }
           end)
 
         assign(socket,
@@ -282,10 +308,17 @@ defmodule AudioModelerWeb.IRAuralizeLive do
 
   defp update_band(socket, id, field, value, lo, hi) do
     bands =
-      Enum.map(socket.assigns.eq_bands, fn band ->
-        if band.id == id,
-          do: Map.put(band, field, clamp(value, lo, hi)),
-          else: band
+      Enum.map(socket.assigns.eq_bands, fn
+        %AudioModeler.Filter.Band{} = band when band.id == id ->
+          value = clamp(value, lo, hi)
+
+          case field do
+            :gain_db -> %AudioModeler.Filter.Band{band | gain_db: value}
+            :q -> %AudioModeler.Filter.Band{band | q: value}
+          end
+
+        %AudioModeler.Filter.Band{} = band ->
+          band
       end)
 
     assign(socket, :eq_bands, bands)
@@ -950,7 +983,7 @@ defmodule AudioModelerWeb.IRAuralizeLive do
   # ---- helpers ------------------------------------------------------------
 
   defp current_spec(eq_bands, hpf, lpf) do
-    %{
+    %AudioModeler.Filter.Spec{
       bands: eq_bands,
       hpf: if(hpf.on, do: hpf.freq),
       lpf: if(lpf.on, do: lpf.freq)

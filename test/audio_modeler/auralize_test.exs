@@ -2,6 +2,8 @@ defmodule AudioModeler.AuralizeTest do
   use ExUnit.Case, async: false
 
   alias AudioModeler.Auralize
+  alias AudioModeler.Filter.Band
+  alias AudioModeler.Filter.Spec
 
   @ir "h019_MITCampus_Atrium_1txts.wav"
 
@@ -31,39 +33,43 @@ defmodule AudioModeler.AuralizeTest do
     {:ok, flat} = Auralize.eq_wav(@ir, "clicks", [])
     assert flat == wet
 
-    {:ok, custom} = Auralize.eq_wav(@ir, "clicks", [%{center: 125, gain_db: -6.0, q: 1.4}])
+    {:ok, custom} =
+      Auralize.eq_wav(@ir, "clicks", [%Band{center: 125, gain_db: -6.0, q: 1.4}])
+
     assert <<"RIFF", _::binary>> = custom
     assert byte_size(custom) == byte_size(wet)
   end
 
   test "encode/parse EQ round-trips (with on/off) and drops invalid parts" do
     bands = [
-      %{center: 125, gain_db: -6.0, q: 1.4, on: true},
-      %{center: 4000, gain_db: 3.0, q: 2.0, on: false}
+      %Band{center: 125, gain_db: -6.0, q: 1.4, on: true},
+      %Band{center: 4000, gain_db: 3.0, q: 2.0, on: false}
     ]
 
-    assert Auralize.encode_eq(bands) == "125:-6.0:1.4:1,4000:3.0:2.0:0"
+    assert Auralize.encode_eq(bands) == "125:-6:1.4:1,4000:3:2:0"
     assert Auralize.parse_eq("125:-6.0:1.4:1,4000:3.0:2.0:0") == bands
 
     # Legacy 3-part strings default to enabled.
-    assert Auralize.parse_eq("250:-3.0:1.0") == [%{center: 250, gain_db: -3.0, q: 1.0, on: true}]
+    assert Auralize.parse_eq("250:-3.0:1.0") == [
+             %Band{center: 250, gain_db: -3.0, q: 1.0, on: true}
+           ]
 
     assert Auralize.parse_eq("junk:x:y,250:-3.0:1.0:1") == [
-             %{center: 250, gain_db: -3.0, q: 1.0, on: true}
+             %Band{center: 250, gain_db: -3.0, q: 1.0, on: true}
            ]
 
     assert Auralize.parse_eq(nil) == []
   end
 
   test "renders the EQ variant with high-pass and low-pass filters" do
-    spec = %{bands: [], hpf: 100.0, lpf: 8000.0}
+    spec = %Spec{bands: [], hpf: 100.0, lpf: 8000.0}
     assert {:ok, wav} = Auralize.eq_wav(@ir, "clicks", spec)
     assert <<"RIFF", _::binary>> = wav
   end
 
   test "a bypassed band does not change the audio" do
-    on = [%{center: 250, gain_db: -8.0, q: 1.4, on: true}]
-    off = [%{center: 250, gain_db: -8.0, q: 1.4, on: false}]
+    on = [%Band{center: 250, gain_db: -8.0, q: 1.4, on: true}]
+    off = [%Band{center: 250, gain_db: -8.0, q: 1.4, on: false}]
     {:ok, wet} = Auralize.base_wav(@ir, "clicks", :wet)
     {:ok, with_on} = Auralize.eq_wav(@ir, "clicks", on)
     {:ok, with_off} = Auralize.eq_wav(@ir, "clicks", off)

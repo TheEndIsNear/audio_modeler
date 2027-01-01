@@ -20,19 +20,19 @@ defmodule AudioModeler.IR.EQ do
 
   Returns a map with:
 
-    * `:bands` – `[%{center, gain_db, q, reason}]` suggested cuts (gain < 0)
-    * `:hpf` – `%{on: true, freq}` a high-pass is always recommended to clear
+    * `:bands` – `[AudioModeler.Filter.Band.t()]` suggested cuts (gain < 0)
+    * `:hpf` – `AudioModeler.Filter.Cut.t()` a high-pass is always recommended to clear
       sub-audible rumble below the room's lowest useful octave; it opens higher
       when the low end rings long, to rein in boom
-    * `:lpf` – `%{on: boolean, freq}` an *optional* low-pass; it is only switched
+    * `:lpf` – `AudioModeler.Filter.Cut.t()` an *optional* low-pass; it is only switched
       on when the top octaves ring long enough to sound bright or harsh,
       otherwise it stays off (but available) so the air isn't needlessly dulled
     * `:summary` – one-line overview of the room's tonal tendency
   """
   @spec suggest([map()]) :: %{
-          bands: [map()],
-          hpf: %{on: boolean(), freq: float()},
-          lpf: %{on: boolean(), freq: float()},
+          bands: [AudioModeler.Filter.Band.t()],
+          hpf: AudioModeler.Filter.Cut.t(),
+          lpf: AudioModeler.Filter.Cut.t(),
           summary: String.t()
         }
   def suggest(bands) when is_list(bands) do
@@ -63,16 +63,16 @@ defmodule AudioModeler.IR.EQ do
         _ -> 30.0
       end
 
-    %{on: true, freq: freq}
+    %AudioModeler.Filter.Cut{on: true, freq: freq}
   end
 
   # A low-pass is optional: only worth enabling when the top octaves sustain well
   # past the room's average, which reads as brightness or harshness.
   defp suggest_lpf(bands, avg_rt) do
     case high_ratio(bands, avg_rt) do
-      r when r >= 1.3 -> %{on: true, freq: 10_000.0}
-      r when r >= 1.15 -> %{on: true, freq: 14_000.0}
-      _ -> %{on: false, freq: 16_000.0}
+      r when r >= 1.3 -> %AudioModeler.Filter.Cut{on: true, freq: 10_000.0}
+      r when r >= 1.15 -> %AudioModeler.Filter.Cut{on: true, freq: 14_000.0}
+      _ -> %AudioModeler.Filter.Cut{on: false, freq: 16_000.0}
     end
   end
 
@@ -107,7 +107,7 @@ defmodule AudioModeler.IR.EQ do
     gain = Float.round(min(excess_cut + energy_cut, 0.0) * 1.0, 1)
 
     if gain <= -1.0 do
-      %{
+      %AudioModeler.Filter.Band{
         center: center,
         gain_db: gain,
         q: q_for(center),
@@ -158,6 +158,5 @@ defmodule AudioModeler.IR.EQ do
     "Room shows #{tendency}; most problematic near #{worst.center} Hz. #{length(bands)} bands analyzed, #{length(suggestions)} flagged."
   end
 
-  defp fmt(nil), do: "–"
   defp fmt(v), do: :erlang.float_to_binary(v * 1.0, decimals: 2)
 end

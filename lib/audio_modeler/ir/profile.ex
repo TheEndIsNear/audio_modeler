@@ -134,6 +134,5 @@ defmodule AudioModeler.IR.Profile do
     [note | notes]
   end
 
-  defp fmt(nil), do: "–"
   defp fmt(value), do: :erlang.float_to_binary(value * 1.0, decimals: 2)
 end

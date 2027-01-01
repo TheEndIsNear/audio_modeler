@@ -10,6 +10,7 @@ defmodule AudioModeler.MixProject do
       start_permanent: Mix.env() == :prod,
       aliases: aliases(),
       deps: deps(),
+      dialyzer: dialyzer(),
       compilers: [:phoenix_live_view] ++ Mix.compilers(),
       listeners: [Phoenix.CodeReloader]
     ]
@@ -38,6 +39,16 @@ defmodule AudioModeler.MixProject do
   # Specifies your project dependencies.
   #
   # Type `mix help deps` for examples and options.
+  defp dialyzer do
+    [
+      paths: ["_build/#{Mix.env()}/lib/audio_modeler/ebin"],
+      exclude_files: [
+        ".*/Elixir.AudioModelerWeb.ConnCase.beam",
+        ".*/Elixir.Mix.Tasks.Ir.FetchSample.beam"
+      ]
+    ]
+  end
+
   defp deps do
     [
       {:phoenix, "~> 1.8.19"},
@@ -74,7 +85,8 @@ defmodule AudioModeler.MixProject do
       {:fine, "~> 0.1.0", override: true},
       {:axon, "~> 0.7"},
       {:dns_cluster, "~> 0.2.0"},
-      {:bandit, "~> 1.5"}
+      {:bandit, "~> 1.5"},
+      {:dialyxir, "~> 1.4", only: [:dev, :test], runtime: false}
     ]
   end
 
@@ -94,7 +106,13 @@ defmodule AudioModeler.MixProject do
         "esbuild audio_modeler --minify",
         "phx.digest"
       ],
-      precommit: ["compile --warnings-as-errors", "deps.unlock --unused", "format", "test"]
+      precommit: [
+        "compile --warnings-as-errors",
+        "deps.unlock --unused",
+        "format",
+        "test",
+        "dialyzer"
+      ]
     ]
   end
 end

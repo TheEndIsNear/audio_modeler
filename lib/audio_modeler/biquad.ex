@@ -5,9 +5,13 @@ defmodule AudioModeler.Biquad do
   (magnitude *and* phase) for peaking bands plus switchable high-pass and
   low-pass filters.
 
-  An EQ *spec* is a map:
+  An EQ *spec* is an `AudioModeler.Filter.Spec`:
 
-      %{bands: [%{center, gain_db, q}], hpf: nil | number, lpf: nil | number}
+      %AudioModeler.Filter.Spec{
+        bands: [%AudioModeler.Filter.Band{center: 250, gain_db: -3.0, q: 1.4}],
+        hpf: 80.0,
+        lpf: nil
+      }
 
   `spec_coefficients/2` turns a spec into a list of `{b0, b1, b2, a0, a1, a2}`
   biquad coefficient tuples (one per active filter). The audio renderer builds
@@ -66,11 +70,11 @@ defmodule AudioModeler.Biquad do
   A band is enabled unless it carries `on: false`, so individual bands can be
   bypassed without being removed.
   """
-  @spec spec_coefficients(map(), number()) :: [tuple()]
-  def spec_coefficients(spec, fs \\ @default_fs) do
-    bands = spec |> Map.get(:bands, []) |> Enum.filter(&Map.get(&1, :on, true))
-    hpf = Map.get(spec, :hpf)
-    lpf = Map.get(spec, :lpf)
+  @spec spec_coefficients(AudioModeler.Filter.Spec.t(), number()) :: [tuple()]
+  def spec_coefficients(%AudioModeler.Filter.Spec{} = spec, fs \\ @default_fs) do
+    bands = Enum.filter(spec.bands, & &1.on)
+    hpf = spec.hpf
+    lpf = spec.lpf
 
     peaks = Enum.map(bands, fn b -> peaking(b.gain_db, b.center, b.q, fs) end)
     peaks = if hpf, do: [highpass(hpf, @filter_q, fs) | peaks], else: peaks
