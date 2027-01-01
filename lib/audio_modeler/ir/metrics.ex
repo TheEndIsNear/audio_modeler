@@ -12,15 +12,35 @@ defmodule AudioModeler.IR.Metrics do
   alias AudioModeler.IR.Decay
   alias AudioModeler.IR.Loader
 
+  defmodule Clarity do
+    @moduledoc """
+    Early/late energy-ratio clarity metrics for an impulse response.
+
+    `c50` and `c80` are in dB, `d50` is a 0..1 ratio, and `ts` is centre time
+    in seconds.
+
+    ## Example
+
+        iex> %AudioModeler.IR.Metrics.Clarity{c50: 3.0, c80: 5.0, d50: 0.67, ts: 0.04}
+        %AudioModeler.IR.Metrics.Clarity{c50: 3.0, c80: 5.0, d50: 0.67, ts: 0.04}
+
+    """
+
+    @enforce_keys [:c50, :c80, :d50, :ts]
+    defstruct [:c50, :c80, :d50, :ts]
+
+    @type t :: %__MODULE__{
+            c50: float(),
+            c80: float(),
+            d50: float(),
+            ts: float()
+          }
+  end
+
   @doc """
   Computes clarity metrics for a mono IR tensor at the given `sample_rate`.
   """
-  @spec clarity(Nx.Tensor.t(), pos_integer()) :: %{
-          c50: float(),
-          c80: float(),
-          d50: float(),
-          ts: float()
-        }
+  @spec clarity(Nx.Tensor.t(), pos_integer()) :: Clarity.t()
   def clarity(h, sample_rate) do
     onset = Decay.onset_index(h)
     aligned = h[onset..-1//1]
@@ -35,7 +55,7 @@ defmodule AudioModeler.IR.Metrics do
     e50 = early_energy(energy, i50)
     e80 = early_energy(energy, i80)
 
-    %{
+    %Clarity{
       c50: 10.0 * :math.log10(safe_ratio(e50, total - e50)),
       c80: 10.0 * :math.log10(safe_ratio(e80, total - e80)),
       d50: e50 / total,
@@ -44,7 +64,7 @@ defmodule AudioModeler.IR.Metrics do
   end
 
   @doc "Clarity metrics computed directly from a loaded IR (mono mix)."
-  @spec clarity(Loader.t()) :: map()
+  @spec clarity(Loader.t()) :: Clarity.t()
   def clarity(%Loader{} = ir), do: clarity(Loader.mono(ir), ir.sample_rate)
 
   defp early_energy(energy, boundary) do

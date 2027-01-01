@@ -123,7 +123,7 @@ defmodule AudioModeler.IR.Profile do
     [note | notes]
   end
 
-  defp clarity_note(notes, %{c50: c50}) do
+  defp clarity_note(notes, %Metrics.Clarity{c50: c50}) do
     note =
       cond do
         c50 >= 2.0 -> "High speech clarity (C50 #{fmt(c50)} dB)."
