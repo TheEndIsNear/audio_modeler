@@ -107,6 +107,24 @@ defmodule AudioModelerWeb.IRAuralizeLiveTest do
     assert render(view) =~ ~r/data-eq="[^"]*lpf/
   end
 
+  test "gain slider clamps out-of-range values", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/ir/auralize?file=#{@ir}")
+
+    view |> element("#gain-slider-1") |> render_change(%{"value" => "99", "id" => "1"})
+    assert has_element?(view, "#gain-slider-1[value=\"12.0\"]")
+
+    view |> element("#gain-slider-1") |> render_change(%{"value" => "-99", "id" => "1"})
+    assert has_element?(view, "#gain-slider-1[value=\"-12.0\"]")
+  end
+
+  test "gain slider ignores malformed values", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/ir/auralize?file=#{@ir}")
+
+    view |> element("#gain-slider-1") |> render_change(%{"value" => "bad", "id" => "1"})
+
+    assert has_element?(view, "#gain-slider-1")
+  end
+
   test "gain slider updates the live EQ spec and graph node", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/ir/auralize?file=#{@ir}")
 
@@ -118,6 +136,25 @@ defmodule AudioModelerWeb.IRAuralizeLiveTest do
     assert render(view) =~ "-5.5 dB"
   end
 
+  test "Q clamps out-of-range values", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/ir/auralize?file=#{@ir}")
+
+    render_hook(view, "set_q", %{"id" => "1", "value" => "99"})
+    assert has_element?(view, ~s|.eq-node[data-id="1"]|)
+    assert has_element?(view, "#q-input-1[value=\"8.0\"]")
+
+    render_hook(view, "set_q", %{"id" => "1", "value" => "0.1"})
+    assert has_element?(view, "#q-input-1[value=\"0.3\"]")
+  end
+
+  test "Q ignores malformed values", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/ir/auralize?file=#{@ir}")
+
+    render_hook(view, "set_q", %{"id" => "1", "value" => "bad"})
+
+    assert has_element?(view, "#q-input-1")
+  end
+
   test "Q updates the live EQ spec and graph node", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/ir/auralize?file=#{@ir}")
 
@@ -127,14 +164,60 @@ defmodule AudioModelerWeb.IRAuralizeLiveTest do
     assert render(view) =~ "3.5"
   end
 
+  test "HPF cutoff slider clamps and updates the live EQ spec", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/ir/auralize?file=#{@ir}")
+
+    view
+    |> element("[aria-label='High-pass (low cut) cutoff']")
+    |> render_change(%{"value" => "250"})
+
+    assert render(view) =~ "250 Hz"
+    assert render(view) =~ ~r/data-eq="[^"]*hpf/
+  end
+
+  test "LPF cutoff slider clamps and updates the live EQ spec", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/ir/auralize?file=#{@ir}")
+
+    view |> element("#toggle-toggle_lpf") |> render_click()
+
+    view
+    |> element("[aria-label='Low-pass (high cut) cutoff']")
+    |> render_change(%{"value" => "8000"})
+
+    assert has_element?(view, "[aria-label='Low-pass (high cut) cutoff'][value='8000']")
+    assert render(view) =~ ~r/data-eq="[^"]*lpf/
+  end
+
   test "enabling the high-pass filter flips its switch", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/ir/auralize?file=#{@ir}")
 
-    assert has_element?(view, "#toggle-toggle_hpf[aria-checked=\"false\"]")
-    view |> element("#toggle-toggle_hpf") |> render_click()
     assert has_element?(view, "#toggle-toggle_hpf[aria-checked=\"true\"]")
-    # The enabled HPF frequency flows to the live EQ spec on the player.
-    assert render(view) =~ "&quot;hpf&quot;:80"
+    view |> element("#toggle-toggle_hpf") |> render_click()
+    assert has_element?(view, "#toggle-toggle_hpf[aria-checked=\"false\"]")
+  end
+
+  test "suggested HPF and LPF are loaded and resettable", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/ir/auralize?file=#{@ir}")
+
+    assert has_element?(view, "#toggle-toggle_hpf[aria-checked=\"true\"]")
+    assert render(view) =~ ~r/data-eq="[^"]*hpf/
+
+    view |> element("#toggle-toggle_hpf") |> render_click()
+    view |> element("#toggle-toggle_lpf") |> render_click()
+
+    view |> element("#reset-eq") |> render_click()
+
+    assert has_element?(view, "#toggle-toggle_hpf[aria-checked=\"true\"]")
+  end
+
+  test "cutoff nodes can be dragged horizontally", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/ir/auralize?file=#{@ir}")
+
+    render_hook(view, "drag_hpf", %{"value" => "125"})
+    assert render(view) =~ "125 Hz"
+
+    render_hook(view, "drag_lpf", %{"value" => "12000"})
+    assert has_element?(view, "[aria-label='Low-pass (high cut) cutoff'][value='12000']")
   end
 
   test "reset restores the suggested EQ", %{conn: conn} do

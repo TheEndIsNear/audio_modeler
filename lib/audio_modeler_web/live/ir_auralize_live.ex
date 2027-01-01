@@ -52,6 +52,8 @@ defmodule AudioModelerWeb.IRAuralizeLive do
       |> assign(:frequencies, @eq_frequencies)
       |> assign(:eq_bands, [])
       |> assign(:suggested, [])
+      |> assign(:suggested_hpf, %AudioModeler.Filter.Cut{on: false, freq: 80.0})
+      |> assign(:suggested_lpf, %AudioModeler.Filter.Cut{on: false, freq: 16_000.0})
       |> assign(:band_seq, 0)
       |> assign(:hpf, %AudioModeler.Filter.Cut{on: false, freq: 80.0})
       |> assign(:lpf, %AudioModeler.Filter.Cut{on: false, freq: 16_000.0})
@@ -206,8 +208,26 @@ defmodule AudioModelerWeb.IRAuralizeLive do
     {:noreply,
      socket
      |> assign(:eq_bands, socket.assigns.suggested)
-     |> assign(:hpf, %AudioModeler.Filter.Cut{on: false, freq: 80.0})
-     |> assign(:lpf, %AudioModeler.Filter.Cut{on: false, freq: 16_000.0})}
+     |> assign(:hpf, socket.assigns.suggested_hpf)
+     |> assign(:lpf, socket.assigns.suggested_lpf)}
+  end
+
+  def handle_event("drag_hpf", %{"value" => value}, socket) do
+    freq = to_float(value) |> clamp(20.0, 2000.0)
+
+    {:noreply,
+     update(socket, :hpf, fn %AudioModeler.Filter.Cut{} = cut ->
+       %AudioModeler.Filter.Cut{cut | freq: freq}
+     end)}
+  end
+
+  def handle_event("drag_lpf", %{"value" => value}, socket) do
+    freq = to_float(value) |> clamp(500.0, 20_000.0)
+
+    {:noreply,
+     update(socket, :lpf, fn %AudioModeler.Filter.Cut{} = cut ->
+       %AudioModeler.Filter.Cut{cut | freq: freq}
+     end)}
   end
 
   def handle_event("toggle_hpf", _params, socket) do
@@ -258,8 +278,19 @@ defmodule AudioModelerWeb.IRAuralizeLive do
     {:noreply, assign(socket, rendering: false)}
   end
 
-  defp load_eq(socket, nil),
-    do: assign(socket, eq_bands: [], suggested: [], band_seq: 0, eq_summary: nil, error: nil)
+  defp load_eq(socket, nil) do
+    assign(socket,
+      eq_bands: [],
+      suggested: [],
+      suggested_hpf: %AudioModeler.Filter.Cut{on: false, freq: 80.0},
+      suggested_lpf: %AudioModeler.Filter.Cut{on: false, freq: 16_000.0},
+      hpf: %AudioModeler.Filter.Cut{on: false, freq: 80.0},
+      lpf: %AudioModeler.Filter.Cut{on: false, freq: 16_000.0},
+      band_seq: 0,
+      eq_summary: nil,
+      error: nil
+    )
+  end
 
   defp load_eq(socket, name) do
     case IR.eq(name) do
@@ -281,6 +312,10 @@ defmodule AudioModelerWeb.IRAuralizeLive do
         assign(socket,
           eq_bands: bands,
           suggested: bands,
+          suggested_hpf: eq.hpf,
+          suggested_lpf: eq.lpf,
+          hpf: eq.hpf,
+          lpf: eq.lpf,
           band_seq: length(bands),
           eq_summary: eq.summary,
           error: nil
@@ -290,6 +325,10 @@ defmodule AudioModelerWeb.IRAuralizeLive do
         assign(socket,
           eq_bands: [],
           suggested: [],
+          suggested_hpf: %AudioModeler.Filter.Cut{on: false, freq: 80.0},
+          suggested_lpf: %AudioModeler.Filter.Cut{on: false, freq: 16_000.0},
+          hpf: %AudioModeler.Filter.Cut{on: false, freq: 80.0},
+          lpf: %AudioModeler.Filter.Cut{on: false, freq: 16_000.0},
           band_seq: 0,
           eq_summary: nil,
           error: inspect(reason)
@@ -989,6 +1028,20 @@ defmodule AudioModelerWeb.IRAuralizeLive do
         "<path d=\"#{d}\" fill=\"none\" stroke=\"#{color}\" stroke-opacity=\"0.4\" stroke-width=\"1\" />"
       end)
 
+    cutoff_nodes =
+      [{spec.hpf, "HPF", "hpf"}, {spec.lpf, "LPF", "lpf"}]
+      |> Enum.reject(fn {freq, _label, _kind} -> is_nil(freq) end)
+      |> Enum.map_join("", fn {freq, label, kind} ->
+        x = x_of.(freq)
+
+        "<g class=\"cutoff-node\" data-kind=\"#{kind}\" data-frequency=\"#{freq}\" style=\"cursor:ew-resize\">" <>
+          "<rect x=\"#{fnum(x - 8)}\" y=\"0\" width=\"16\" height=\"#{fnum(plot_h)}\" fill=\"transparent\" />" <>
+          "<line x1=\"#{fnum(x)}\" y1=\"0\" x2=\"#{fnum(x)}\" y2=\"#{fnum(plot_h)}\" stroke=\"#38bdf8\" stroke-width=\"2\" stroke-opacity=\"0.9\" />" <>
+          "<circle cx=\"#{fnum(x)}\" cy=\"#{fnum(mid)}\" r=\"7\" fill=\"#38bdf8\" fill-opacity=\"0.2\" stroke=\"#38bdf8\" stroke-width=\"2\" />" <>
+          "<text x=\"#{fnum(x + 4)}\" y=\"16\" font-size=\"10\" font-weight=\"700\" fill=\"#38bdf8\">#{label}</text>" <>
+          "</g>"
+      end)
+
     nodes =
       Enum.map_join(colored_bands, "", fn {b, color} ->
         x = x_of.(b.center)
@@ -1026,6 +1079,7 @@ defmodule AudioModelerWeb.IRAuralizeLive do
       <path d="#{fill_path}" fill="url(#eq-fill)" stroke="none" />
       #{band_curves}
       <path d="#{line_path}" fill="none" stroke="#4ade80" stroke-width="2.5" stroke-linejoin="round" />
+      #{cutoff_nodes}
       #{nodes}
     </svg>
     """

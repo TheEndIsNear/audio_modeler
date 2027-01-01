@@ -61,6 +61,16 @@ const EqGraph = {
   },
 
   onDown(e) {
+    const cutoff = e.target.closest(".cutoff-node")
+    if (cutoff) {
+      e.preventDefault()
+      this.cutoff = cutoff.dataset.kind
+      this.active = null
+      window.addEventListener("pointermove", this.onMove)
+      window.addEventListener("pointerup", this.onUp)
+      return
+    }
+
     const node = e.target.closest(".eq-node")
     if (!node) return
     e.preventDefault()
@@ -82,17 +92,39 @@ const EqGraph = {
   },
 
   onMove(e) {
-    if (this.active === null) return
-    this.push(e)
+    if (this.cutoff) {
+      this.pushCutoff(e)
+    } else if (this.active !== null) {
+      this.push(e)
+    }
   },
 
   onUp() {
     this.active = null
+    this.cutoff = null
     this.offset = null
     if (this.activeNode) this.activeNode.style.cursor = "grab"
     this.activeNode = null
     window.removeEventListener("pointermove", this.onMove)
     window.removeEventListener("pointerup", this.onUp)
+  },
+
+  pushCutoff(e) {
+    const svg = this.clientToSvg(e.clientX, e.clientY)
+    const values = this.svgToValues(svg.x, svg.y)
+    const kind = this.cutoff
+    const lo = kind === "hpf" ? 20 : 500
+    const hi = kind === "hpf" ? 2000 : 20000
+    const value = clamp(values.freq, lo, hi)
+
+    if (this.frame) return
+    this.frame = requestAnimationFrame(() => {
+      this.frame = null
+      this.pending = null
+      this.pushEvent(kind === "hpf" ? "drag_hpf" : "drag_lpf", {
+        value: Math.round(value),
+      })
+    })
   },
 
   // Throttle to one push per animation frame so fast drags don't flood.
