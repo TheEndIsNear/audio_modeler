@@ -98,6 +98,24 @@ defmodule AudioModelerWeb.IRAuralizeLiveTest do
     assert has_element?(view, ~s|.eq-node[data-id="#{id}"][data-q="3.5"]|)
   end
 
+  test "LPF updates the live EQ spec", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/ir/auralize?file=#{@ir}")
+
+    view |> element("#toggle-toggle_lpf") |> render_click()
+
+    assert has_element?(view, "#toggle-toggle_lpf[aria-checked=\"true\"]")
+    assert render(view) =~ ~r/data-eq="[^"]*lpf/
+  end
+
+  test "Q updates the live EQ spec and graph node", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/ir/auralize?file=#{@ir}")
+
+    render_hook(view, "set_q", %{"id" => "1", "value" => "3.5"})
+
+    assert has_element?(view, ~s|.eq-node[data-id="1"][data-q="3.5"]|)
+    assert render(view) =~ "3.5"
+  end
+
   test "enabling the high-pass filter flips its switch", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/ir/auralize?file=#{@ir}")
 

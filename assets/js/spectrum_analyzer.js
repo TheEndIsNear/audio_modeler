@@ -6,8 +6,10 @@ const SpectrumAnalyzer = {
     this.frame = null
     this.onStart = (event) => this.start(event.detail.beforeAnalyser, event.detail.analyser)
     this.onStop = () => this.stop()
+    this.onUpdate = () => this.draw()
     window.addEventListener("eq-spectrum:start", this.onStart)
     window.addEventListener("eq-spectrum:stop", this.onStop)
+    window.addEventListener("eq-spectrum:update", this.onUpdate)
     this.resizeObserver = new ResizeObserver(() => this.draw())
     this.resizeObserver.observe(this.canvas)
   },
@@ -15,12 +17,14 @@ const SpectrumAnalyzer = {
   updated() {
     this.player = document.querySelector('[id^="player-eq-"]')
     this.draw()
+    if (this.player && !this.player.paused) this.drawLive()
   },
 
   destroyed() {
     if (this.frame) cancelAnimationFrame(this.frame)
     window.removeEventListener("eq-spectrum:start", this.onStart)
     window.removeEventListener("eq-spectrum:stop", this.onStop)
+    window.removeEventListener("eq-spectrum:update", this.onUpdate)
     this.resizeObserver?.disconnect()
   },
 
@@ -195,14 +199,43 @@ const SpectrumAnalyzer = {
     if (spec.lpf) gainDb += this.cutoffGain(hz, spec.lpf, "low")
 
     for (const band of spec.bands || []) {
-      const ratio = hz / band.center
-      const octaveDistance = Math.log2(Math.max(ratio, 1e-6))
-      const q = band.q || 1
-      const width = 1 / Math.max(q, 0.3)
-      const shape = 1 / (1 + Math.pow(octaveDistance / width, 4))
-      gainDb += (band.gain_db || 0) * shape
+      gainDb += this.peakingGain(hz, band)
     }
     return Math.max(-72, Math.min(12, gainDb))
+  },
+
+  peakingGain(hz, band) {
+    const gain = band.gain_db || 0
+    const center = band.center
+    const q = Math.max(band.q || 1, 0.3)
+    const sampleRate = this.player?.sampleRate || 48000
+    const a = Math.pow(10, gain / 40)
+    const omega = 2 * Math.PI * hz / sampleRate
+    const omega0 = 2 * Math.PI * center / sampleRate
+    const cos0 = Math.cos(omega0)
+    const sin0 = Math.sin(omega0)
+    const alpha = sin0 / (2 * q)
+
+    const b0 = 1 + alpha * a
+    const b1 = -2 * cos0
+    const b2 = 1 - alpha * a
+    const a0 = 1 + alpha / a
+    const a1 = -2 * cos0
+    const a2 = 1 - alpha / a
+
+    const cos1 = Math.cos(omega)
+    const cos2 = Math.cos(2 * omega)
+    const sin1 = Math.sin(omega)
+    const sin2 = Math.sin(2 * omega)
+
+    const numRe = b0 + b1 * cos1 + b2 * cos2
+    const numIm = -(b1 * sin1 + b2 * sin2)
+    const denRe = a0 + a1 * cos1 + a2 * cos2
+    const denIm = -(a1 * sin1 + a2 * sin2)
+
+    const num2 = numRe * numRe + numIm * numIm
+    const den2 = denRe * denRe + denIm * denIm
+    return 10 * Math.log10(Math.max(num2 / den2, 1e-12))
   },
 
   cutoffGain(hz, cutoff, kind) {

@@ -116,6 +116,9 @@ const EqPlayer = {
 
   applyEq() {
     this.lastEq = this.el.dataset.eq
+    window.dispatchEvent(new CustomEvent("eq-spectrum:update", {
+      detail: {eq: this.el.dataset.eq},
+    }))
     const entries = this.specEntries()
     if (this.sameShape(entries)) {
       entries.forEach((e, i) => this.tune(this.eqNodes[i], e))
