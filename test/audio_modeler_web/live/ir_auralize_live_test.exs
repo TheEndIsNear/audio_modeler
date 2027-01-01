@@ -107,6 +107,17 @@ defmodule AudioModelerWeb.IRAuralizeLiveTest do
     assert render(view) =~ ~r/data-eq="[^"]*lpf/
   end
 
+  test "gain slider updates the live EQ spec and graph node", %{conn: conn} do
+    {:ok, view, _html} = live(conn, ~p"/ir/auralize?file=#{@ir}")
+
+    view
+    |> element("#gain-slider-1")
+    |> render_change(%{"value" => "-5.5", "id" => "1"})
+
+    assert has_element?(view, "#gain-slider-1[value=\"-5.5\"]")
+    assert render(view) =~ "-5.5 dB"
+  end
+
   test "Q updates the live EQ spec and graph node", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/ir/auralize?file=#{@ir}")
 

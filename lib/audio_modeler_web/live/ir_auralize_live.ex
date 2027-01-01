@@ -125,11 +125,19 @@ defmodule AudioModelerWeb.IRAuralizeLive do
   end
 
   def handle_event("set_gain", %{"id" => id, "value" => v}, socket) do
-    {:noreply, update_band(socket, to_int(id), :gain_db, to_float(v), -12.0, 12.0)}
+    with {gain, _} <- Float.parse(v) do
+      {:noreply, update_band(socket, to_int(id), :gain_db, gain, -12.0, 12.0)}
+    else
+      _ -> {:noreply, socket}
+    end
   end
 
   def handle_event("set_q", %{"id" => id, "value" => v}, socket) do
-    {:noreply, update_band(socket, to_int(id), :q, to_float(v), 0.3, 8.0)}
+    with {q, _} <- Float.parse(v) do
+      {:noreply, update_band(socket, to_int(id), :q, q, 0.3, 8.0)}
+    else
+      _ -> {:noreply, socket}
+    end
   end
 
   # Live drag of a band node on the graph: vertical sets gain, horizontal the
@@ -817,6 +825,7 @@ defmodule AudioModelerWeb.IRAuralizeLive do
 
           <div class="flex items-center gap-2">
             <input
+              id={"gain-slider-#{band.id}"}
               type="range"
               min="-12"
               max="12"
@@ -842,6 +851,7 @@ defmodule AudioModelerWeb.IRAuralizeLive do
           <label class="flex items-center gap-1 text-[11px] opacity-70">
             Q
             <input
+              id={"q-input-#{band.id}"}
               type="number"
               min="0.3"
               max="8"
@@ -849,9 +859,10 @@ defmodule AudioModelerWeb.IRAuralizeLive do
               value={band.q}
               phx-change="set_q"
               phx-value-id={band.id}
-              phx-debounce="300"
+              phx-debounce="80"
               name="value"
               class="w-14 rounded border border-base-300 bg-base-100 px-1.5 py-1 text-xs"
+              aria-label={"#{band.center} Hz Q"}
             />
           </label>
 
