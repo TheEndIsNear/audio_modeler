@@ -309,6 +309,32 @@ defmodule AudioModelerWeb.IRAuralizeLiveTest do
     assert has_element?(view, "#frequency-spectrum", "Filtered audio")
   end
 
+  test "EQ UI interactions emit privacy-safe telemetry", %{conn: conn} do
+    handler_id = {__MODULE__, make_ref()}
+    test_pid = self()
+
+    :telemetry.attach(
+      handler_id,
+      [:audio_modeler, :ui, :interaction],
+      fn event, measurements, metadata, _config ->
+        send(test_pid, {event, measurements, metadata})
+      end,
+      nil
+    )
+
+    on_exit(fn -> :telemetry.detach(handler_id) end)
+
+    {:ok, view, _html} = live(conn, ~p"/ir/auralize?file=#{@ir}")
+
+    view |> element("#toggle-toggle_hpf") |> render_click()
+
+    assert_receive {
+      [:audio_modeler, :ui, :interaction],
+      %{count: 1},
+      %{page: :auralize, action: :toggle_hpf, element: "hpf-switch"}
+    }
+  end
+
   test "renders the live mic hook with the IR and live EQ attributes", %{conn: conn} do
     {:ok, view, _html} = live(conn, ~p"/ir/auralize?file=#{@ir}")
 

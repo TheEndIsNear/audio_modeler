@@ -32,18 +32,23 @@ defmodule AudioModelerWeb.IRLive do
 
   @impl true
   def handle_event("select", %{"name" => name}, socket) do
+    AudioModeler.UITelemetry.event(:overview, :select_ir, %{element: "ir-select"})
     {:noreply, push_patch(socket, to: ir_path("/ir", name))}
   end
 
   def handle_event("validate_ir", _params, socket) do
+    AudioModeler.UITelemetry.event(:overview, :validate_ir_upload, %{element: "ir-upload"})
     {:noreply, socket}
   end
 
   def handle_event("cancel_ir", %{"ref" => ref}, socket) do
+    AudioModeler.UITelemetry.event(:overview, :cancel_ir_upload, %{element: "ir-upload-cancel"})
     {:noreply, cancel_upload(socket, :ir, ref)}
   end
 
   def handle_event("upload_ir", _params, socket) do
+    AudioModeler.UITelemetry.event(:overview, :upload_ir, %{element: "ir-upload-submit"})
+
     results =
       consume_uploaded_entries(socket, :ir, fn %{path: path}, entry ->
         {:ok, IR.import_file(path, entry.client_name)}
@@ -81,7 +86,7 @@ defmodule AudioModelerWeb.IRLive do
     ~H"""
     <Layouts.app flash={@flash}>
       <div class="mx-auto max-w-5xl">
-        <div class="mb-6">
+        <div class="mb-3">
           <h1 class="text-2xl font-bold tracking-tight">Room Acoustic Analyzer</h1>
           <p class="text-sm opacity-70 mt-1">
             Inspect the acoustic character of a room from its impulse response.
@@ -90,7 +95,7 @@ defmodule AudioModelerWeb.IRLive do
 
         <.tabs active={:overview} selected={@selected} />
 
-        <div class="grid grid-cols-1 lg:grid-cols-[18rem_1fr] gap-6">
+        <div class="grid grid-cols-1 lg:grid-cols-[15rem_1fr] gap-4">
           <div class="space-y-4">
             <.file_sidebar files={@files} selected={@selected} />
             <.ir_uploader uploads={@uploads} />
@@ -101,7 +106,7 @@ defmodule AudioModelerWeb.IRLive do
               Could not analyze file: {@error}
             </div>
 
-            <div :if={@profile} id="profile" class="space-y-6">
+            <div :if={@profile} id="profile" class="space-y-3">
               <.metadata profile={@profile} />
               <.metric_grid profile={@profile} />
               <.ir_player file={@selected} />
@@ -195,7 +200,7 @@ defmodule AudioModelerWeb.IRLive do
 
   defp ir_player(assigns) do
     ~H"""
-    <div class="rounded-xl border border-base-300 bg-base-100 p-4">
+    <div class="rounded-xl border border-base-300 bg-base-100 p-3">
       <div class="flex items-center gap-2 mb-1">
         <.icon name="hero-speaker-wave" class="size-4 opacity-60" />
         <h3 class="text-sm font-semibold">Listen to the impulse response</h3>
@@ -265,6 +270,96 @@ defmodule AudioModelerWeb.IRLive do
 
       <div>
         <div class="flex items-center gap-2 mb-2">
+          <h3 class="text-sm font-semibold">Level &amp; Dynamics</h3>
+          <span class="text-xs opacity-50">peak, loudness, DC, and clipping</span>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <.metric_card
+            param="RMS"
+            value={format_number(@profile.levels.rms_dbfs, 1)}
+            unit="dBFS"
+            descriptor="Average programme level."
+          />
+          <.metric_card
+            param="Sample peak"
+            value={format_number(@profile.levels.peak_dbfs, 1)}
+            unit="dBFS"
+            descriptor="Highest absolute sample."
+          />
+          <.metric_card
+            param="True peak"
+            value={format_number(@profile.levels.true_peak_dbfs, 1)}
+            unit="dBTP"
+            descriptor="Estimated inter-sample peak."
+          />
+          <.metric_card
+            param="Crest"
+            value={format_number(@profile.levels.crest_db, 1)}
+            unit="dB"
+            descriptor="Peak-to-RMS dynamic range."
+          />
+          <.metric_card
+            param="DC offset"
+            value={format_number(@profile.levels.dc_offset, 4)}
+            unit=""
+            descriptor={dc_descriptor(@profile.levels.dc_offset)}
+          />
+          <.metric_card
+            param="Clipped"
+            value={format_number(@profile.levels.clipping_ratio * 100, 3)}
+            unit="%"
+            descriptor={"#{@profile.levels.clipped_samples} samples"}
+          />
+        </div>
+      </div>
+
+      <div>
+        <div class="flex items-center gap-2 mb-2">
+          <h3 class="text-sm font-semibold">Spectrum &amp; Stereo</h3>
+          <span class="text-xs opacity-50">tone shape and channel relationship</span>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <.metric_card
+            param="Centroid"
+            value={format_number(@profile.spectrum.centroid_hz, 0)}
+            unit="Hz"
+            descriptor="Spectral brightness center."
+          />
+          <.metric_card
+            param="Spectral tilt"
+            value={format_number(@profile.spectrum.tilt_db_per_octave, 2)}
+            unit="dB/oct"
+            descriptor="Overall high-frequency slope."
+          />
+          <.metric_card
+            param="Flatness"
+            value={format_number(@profile.spectrum.flatness, 3)}
+            unit=""
+            descriptor="0 tonal, 1 noise-like."
+          />
+          <.metric_card
+            param="Phase correlation"
+            value={format_number(@profile.stereo.phase_correlation, 3)}
+            unit=""
+            descriptor={phase_descriptor(@profile.stereo.phase_correlation)}
+          />
+          <.metric_card
+            param="Stereo width"
+            value={format_number(@profile.stereo.width, 2)}
+            unit=""
+            descriptor="Side-to-mid energy ratio."
+          />
+          <.metric_card
+            param="Mid / Side"
+            value={"#{format_number(@profile.stereo.mid_db, 1)} / #{format_number(@profile.stereo.side_db, 1)}"}
+            unit="dB"
+            descriptor="Relative mid and side levels."
+          />
+        </div>
+      </div>
+
+      <div>
+        <div class="flex items-center gap-2 mb-2">
           <h3 class="text-sm font-semibold">Clarity &amp; Definition</h3>
           <span class="text-xs opacity-50">how clear and direct the sound is</span>
         </div>
@@ -299,7 +394,7 @@ defmodule AudioModelerWeb.IRLive do
 
   defp chart_card(assigns) do
     ~H"""
-    <div class="rounded-xl border border-base-300 bg-base-100 p-4">
+    <div class="rounded-xl border border-base-300 bg-base-100 p-3">
       <div class="mb-3">
         <h3 class="text-sm font-semibold">{@title}</h3>
         <p :if={@subtitle} class="text-xs opacity-50">{@subtitle}</p>
@@ -315,7 +410,7 @@ defmodule AudioModelerWeb.IRLive do
 
   defp interpretation(assigns) do
     ~H"""
-    <div class="rounded-xl border border-base-300 bg-base-100 p-4">
+    <div class="rounded-xl border border-base-300 bg-base-100 p-3">
       <h3 class="text-sm font-semibold mb-2">Interpretation</h3>
       <ul class="space-y-1 text-sm opacity-80 list-disc list-inside">
         <li :for={note <- @notes}>{note}</li>
@@ -421,6 +516,23 @@ defmodule AudioModelerWeb.IRLive do
       c >= 4.0 -> "Very defined, articulate music."
       c >= 0.0 -> "Well-balanced music clarity."
       true -> "Washed-out, blended music."
+    end
+  end
+
+  defp dc_descriptor(offset) do
+    cond do
+      abs(offset) < 0.001 -> "No meaningful DC offset."
+      abs(offset) < 0.01 -> "Small DC offset."
+      true -> "Significant DC offset — check polarity or filtering."
+    end
+  end
+
+  defp phase_descriptor(correlation) do
+    cond do
+      correlation >= 0.8 -> "Coherent mono-compatible image."
+      correlation >= 0.3 -> "Moderately correlated stereo."
+      correlation >= -0.3 -> "Broad or weakly correlated stereo."
+      true -> "Possible phase cancellation risk."
     end
   end
 

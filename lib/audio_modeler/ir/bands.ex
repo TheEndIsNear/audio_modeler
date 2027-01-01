@@ -15,6 +15,8 @@ defmodule AudioModeler.IR.Bands do
   trustworthy.
   """
 
+  alias AudioModeler.IR.Loader
+
   import Nx.Defn
 
   defmodule Band do
@@ -91,9 +93,9 @@ defmodule AudioModeler.IR.Bands do
   end
 
   @doc "Analyzes octave bands directly from a loaded IR (mono mix)."
-  @spec analyze(AudioModeler.IR.Loader.t()) :: [Band.t()]
-  def analyze(%AudioModeler.IR.Loader{} = ir) do
-    analyze(AudioModeler.IR.Loader.mono(ir), ir.sample_rate)
+  @spec analyze(Loader.t()) :: [Band.t()]
+  def analyze(%Loader{} = ir) do
+    analyze(Loader.mono(ir), ir.sample_rate)
   end
 
   # Batched octave-band analysis. Builds a {bands, padded} bank of bandpassed

@@ -85,23 +85,33 @@ defmodule AudioModelerWeb.IRAuralizeLive do
 
   @impl true
   def handle_event("select", %{"name" => name}, socket) do
+    AudioModeler.UITelemetry.event(:auralize, :select_ir, %{element: "ir-select"})
     {:noreply, push_patch(socket, to: ir_path("/ir/auralize", name))}
   end
 
   def handle_event("source", %{"id" => id}, socket) do
+    AudioModeler.UITelemetry.event(:auralize, :select_source, %{element: "source-select"})
     socket = if Source.valid?(id), do: assign(socket, :source, id), else: socket
     {:noreply, warm(socket)}
   end
 
   def handle_event("validate_source", _params, socket) do
+    AudioModeler.UITelemetry.event(:auralize, :validate_source_upload, %{element: "source-upload"})
+
     {:noreply, socket}
   end
 
   def handle_event("cancel_source", %{"ref" => ref}, socket) do
+    AudioModeler.UITelemetry.event(:auralize, :cancel_source_upload, %{
+      element: "source-upload-cancel"
+    })
+
     {:noreply, cancel_upload(socket, :source, ref)}
   end
 
   def handle_event("upload_source", _params, socket) do
+    AudioModeler.UITelemetry.event(:auralize, :upload_source, %{element: "source-upload-submit"})
+
     results =
       consume_uploaded_entries(socket, :source, fn %{path: path}, entry ->
         {:ok, Source.import_file(path, entry.client_name)}
@@ -127,24 +137,28 @@ defmodule AudioModelerWeb.IRAuralizeLive do
   end
 
   def handle_event("set_gain", %{"id" => id, "value" => v}, socket) do
-    with {gain, _} <- Float.parse(v) do
-      {:noreply, update_band(socket, to_int(id), :gain_db, gain, -12.0, 12.0)}
-    else
-      _ -> {:noreply, socket}
+    AudioModeler.UITelemetry.event(:auralize, :set_gain, %{element: "eq-gain-slider", band_id: id})
+
+    case Float.parse(v) do
+      {gain, _} -> {:noreply, update_band(socket, to_int(id), :gain_db, gain, -12.0, 12.0)}
+      :error -> {:noreply, socket}
     end
   end
 
   def handle_event("set_q", %{"id" => id, "value" => v}, socket) do
-    with {q, _} <- Float.parse(v) do
-      {:noreply, update_band(socket, to_int(id), :q, q, 0.3, 8.0)}
-    else
-      _ -> {:noreply, socket}
+    AudioModeler.UITelemetry.event(:auralize, :set_q, %{element: "eq-q-input", band_id: id})
+
+    case Float.parse(v) do
+      {q, _} -> {:noreply, update_band(socket, to_int(id), :q, q, 0.3, 8.0)}
+      :error -> {:noreply, socket}
     end
   end
 
   # Live drag of a band node on the graph: vertical sets gain, horizontal the
   # center frequency.
   def handle_event("drag_band", %{"id" => id, "gain" => g, "center" => c}, socket) do
+    AudioModeler.UITelemetry.event(:auralize, :drag_band, %{element: "eq-graph-band", band_id: id})
+
     id = to_int(id)
 
     bands =
@@ -164,6 +178,11 @@ defmodule AudioModelerWeb.IRAuralizeLive do
   end
 
   def handle_event("toggle_band", %{"id" => id}, socket) do
+    AudioModeler.UITelemetry.event(:auralize, :toggle_band, %{
+      element: "eq-band-switch",
+      band_id: id
+    })
+
     id = to_int(id)
 
     bands =
@@ -179,6 +198,11 @@ defmodule AudioModelerWeb.IRAuralizeLive do
   end
 
   def handle_event("remove_band", %{"id" => id}, socket) do
+    AudioModeler.UITelemetry.event(:auralize, :remove_band, %{
+      element: "eq-remove-band",
+      band_id: id
+    })
+
     id = to_int(id)
     bands = Enum.reject(socket.assigns.eq_bands, &(&1.id == id))
     {:noreply, assign(socket, :eq_bands, bands)}
@@ -187,6 +211,7 @@ defmodule AudioModelerWeb.IRAuralizeLive do
   def handle_event("add_band", %{"center" => ""}, socket), do: {:noreply, socket}
 
   def handle_event("add_band", %{"center" => c}, socket) do
+    AudioModeler.UITelemetry.event(:auralize, :add_band, %{element: "eq-add-band"})
     center = to_int(c)
     id = socket.assigns.band_seq + 1
 
@@ -205,6 +230,8 @@ defmodule AudioModelerWeb.IRAuralizeLive do
   end
 
   def handle_event("reset_eq", _params, socket) do
+    AudioModeler.UITelemetry.event(:auralize, :reset_eq, %{element: "eq-reset"})
+
     {:noreply,
      socket
      |> assign(:eq_bands, socket.assigns.suggested)
@@ -213,6 +240,7 @@ defmodule AudioModelerWeb.IRAuralizeLive do
   end
 
   def handle_event("drag_hpf", %{"value" => value}, socket) do
+    AudioModeler.UITelemetry.event(:auralize, :drag_hpf, %{element: "eq-hpf-marker"})
     freq = to_float(value) |> clamp(20.0, 2000.0)
 
     {:noreply,
@@ -222,6 +250,7 @@ defmodule AudioModelerWeb.IRAuralizeLive do
   end
 
   def handle_event("drag_lpf", %{"value" => value}, socket) do
+    AudioModeler.UITelemetry.event(:auralize, :drag_lpf, %{element: "eq-lpf-marker"})
     freq = to_float(value) |> clamp(500.0, 20_000.0)
 
     {:noreply,
@@ -231,6 +260,8 @@ defmodule AudioModelerWeb.IRAuralizeLive do
   end
 
   def handle_event("toggle_hpf", _params, socket) do
+    AudioModeler.UITelemetry.event(:auralize, :toggle_hpf, %{element: "hpf-switch"})
+
     {:noreply,
      update(socket, :hpf, fn %AudioModeler.Filter.Cut{} = cut ->
        %AudioModeler.Filter.Cut{cut | on: not cut.on}
@@ -238,6 +269,8 @@ defmodule AudioModelerWeb.IRAuralizeLive do
   end
 
   def handle_event("toggle_lpf", _params, socket) do
+    AudioModeler.UITelemetry.event(:auralize, :toggle_lpf, %{element: "lpf-switch"})
+
     {:noreply,
      update(socket, :lpf, fn %AudioModeler.Filter.Cut{} = cut ->
        %AudioModeler.Filter.Cut{cut | on: not cut.on}
@@ -245,10 +278,13 @@ defmodule AudioModelerWeb.IRAuralizeLive do
   end
 
   def handle_event("toggle_loop", _params, socket) do
+    AudioModeler.UITelemetry.event(:auralize, :toggle_loop, %{element: "audio-loop"})
     {:noreply, update(socket, :loop, &(not &1))}
   end
 
   def handle_event("set_hpf", %{"value" => v}, socket) do
+    AudioModeler.UITelemetry.event(:auralize, :set_hpf, %{element: "hpf-slider"})
+
     {:noreply,
      update(socket, :hpf, fn %AudioModeler.Filter.Cut{} = cut ->
        %AudioModeler.Filter.Cut{cut | freq: clamp(to_float(v), 20.0, 2000.0)}
@@ -256,6 +292,8 @@ defmodule AudioModelerWeb.IRAuralizeLive do
   end
 
   def handle_event("set_lpf", %{"value" => v}, socket) do
+    AudioModeler.UITelemetry.event(:auralize, :set_lpf, %{element: "lpf-slider"})
+
     {:noreply,
      update(socket, :lpf, fn %AudioModeler.Filter.Cut{} = cut ->
        %AudioModeler.Filter.Cut{cut | freq: clamp(to_float(v), 500.0, 20_000.0)}
@@ -376,7 +414,7 @@ defmodule AudioModelerWeb.IRAuralizeLive do
     ~H"""
     <Layouts.app flash={@flash}>
       <div class="mx-auto max-w-7xl">
-        <div class="mb-6">
+        <div class="mb-3">
           <h1 class="text-2xl font-bold tracking-tight">Auralize</h1>
           <p class="text-sm opacity-70 mt-1">
             Hear a dry source played in this room — then tune the EQ and hear the difference.
@@ -385,7 +423,7 @@ defmodule AudioModelerWeb.IRAuralizeLive do
 
         <.tabs active={:auralize} selected={@selected} />
 
-        <div class="grid grid-cols-1 lg:grid-cols-[18rem_1fr] gap-6">
+        <div class="grid grid-cols-1 lg:grid-cols-[15rem_1fr] gap-4">
           <.file_sidebar files={@files} selected={@selected} />
 
           <section>
@@ -393,7 +431,7 @@ defmodule AudioModelerWeb.IRAuralizeLive do
               Could not prepare audio: {@error}
             </div>
 
-            <div :if={@selected} id="auralize" class="space-y-6">
+            <div :if={@selected} id="auralize" class="space-y-3">
               <.source_picker sources={@sources} source={@source} uploads={@uploads} />
 
               <%= if @rendering do %>
@@ -622,7 +660,7 @@ defmodule AudioModelerWeb.IRAuralizeLive do
     <div
       id="frequency-spectrum"
       phx-hook="SpectrumAnalyzer"
-      class="rounded-xl border border-base-300 bg-base-100 p-4"
+      class="rounded-xl border border-base-300 bg-base-100 p-3"
     >
       <div class="mb-3 flex items-start justify-between gap-4">
         <div>
@@ -666,7 +704,7 @@ defmodule AudioModelerWeb.IRAuralizeLive do
 
   defp player(assigns) do
     ~H"""
-    <div class="rounded-xl border border-base-300 bg-base-100 p-4 flex flex-col gap-3">
+    <div class="rounded-xl border border-base-300 bg-base-100 p-3 flex flex-col gap-2">
       <div>
         <div class="flex items-center gap-2">
           <span class={[
@@ -735,7 +773,7 @@ defmodule AudioModelerWeb.IRAuralizeLive do
   defp cut_filter(assigns) do
     ~H"""
     <div class={[
-      "rounded-xl border p-4 transition-colors",
+      "rounded-xl border p-3 transition-colors",
       if(@filter.on, do: "border-primary/50 bg-primary/5", else: "border-base-300 bg-base-100")
     ]}>
       <div class="flex items-center justify-between mb-2">
@@ -799,7 +837,7 @@ defmodule AudioModelerWeb.IRAuralizeLive do
       |> assign(:geo, eq_geometry())
 
     ~H"""
-    <div class="rounded-xl border border-base-300 bg-base-100 p-4">
+    <div class="rounded-xl border border-base-300 bg-base-100 p-3">
       <div class="flex items-center justify-between mb-1">
         <h3 class="text-sm font-semibold">Custom EQ</h3>
         <button

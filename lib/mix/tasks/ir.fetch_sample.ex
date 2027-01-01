@@ -51,23 +51,21 @@ defmodule Mix.Tasks.Ir.FetchSample do
   defp fetch(url, name, dir, force?) do
     dest = Path.join(dir, name)
 
-    cond do
-      File.exists?(dest) and not force? ->
-        Mix.shell().info("• skip  #{name} (already present)")
+    if File.exists?(dest) and not force? do
+      Mix.shell().info("• skip  #{name} (already present)")
+    else
+      Mix.shell().info("↓ fetch #{name}")
 
-      true ->
-        Mix.shell().info("↓ fetch #{name}")
+      case Req.get(url) do
+        {:ok, %{status: 200, body: body}} ->
+          File.write!(dest, body)
 
-        case Req.get(url) do
-          {:ok, %{status: 200, body: body}} ->
-            File.write!(dest, body)
+        {:ok, %{status: status}} ->
+          Mix.shell().error("  failed #{name}: HTTP #{status}")
 
-          {:ok, %{status: status}} ->
-            Mix.shell().error("  failed #{name}: HTTP #{status}")
-
-          {:error, reason} ->
-            Mix.shell().error("  failed #{name}: #{inspect(reason)}")
-        end
+        {:error, reason} ->
+          Mix.shell().error("  failed #{name}: #{inspect(reason)}")
+      end
     end
   end
 end

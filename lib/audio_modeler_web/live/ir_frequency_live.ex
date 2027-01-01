@@ -28,6 +28,7 @@ defmodule AudioModelerWeb.IRFrequencyLive do
 
   @impl true
   def handle_event("select", %{"name" => name}, socket) do
+    AudioModeler.UITelemetry.event(:frequency, :select_ir, %{element: "ir-select"})
     {:noreply, push_patch(socket, to: ir_path("/ir/frequency", name))}
   end
 
@@ -45,7 +46,7 @@ defmodule AudioModelerWeb.IRFrequencyLive do
     ~H"""
     <Layouts.app flash={@flash}>
       <div class="mx-auto max-w-5xl">
-        <div class="mb-6">
+        <div class="mb-3">
           <h1 class="text-2xl font-bold tracking-tight">Frequency &amp; EQ</h1>
           <p class="text-sm opacity-70 mt-1">
             See which frequencies the room sustains and how to tame problem ranges.
@@ -54,7 +55,7 @@ defmodule AudioModelerWeb.IRFrequencyLive do
 
         <.tabs active={:frequency} selected={@selected} />
 
-        <div class="grid grid-cols-1 lg:grid-cols-[18rem_1fr] gap-6">
+        <div class="grid grid-cols-1 lg:grid-cols-[15rem_1fr] gap-4">
           <.file_sidebar files={@files} selected={@selected} />
 
           <section>
@@ -62,7 +63,7 @@ defmodule AudioModelerWeb.IRFrequencyLive do
               Could not analyze file: {@error}
             </div>
 
-            <div :if={@analysis} id="frequency" class="space-y-6">
+            <div :if={@analysis} id="frequency" class="space-y-3">
               <.band_chart bands={@analysis.bands} />
               <.eq_panel eq={@analysis.eq} />
               <.heatmap spectrogram={@analysis.spectrogram} nyquist={@analysis.nyquist} />
@@ -103,7 +104,7 @@ defmodule AudioModelerWeb.IRFrequencyLive do
     assigns = assign(assigns, :max_rt, max_rt)
 
     ~H"""
-    <div class="rounded-xl border border-base-300 bg-base-100 p-4">
+    <div class="rounded-xl border border-base-300 bg-base-100 p-3">
       <div class="flex items-center gap-2 mb-1">
         <h3 class="text-sm font-semibold">Reverberation by Frequency</h3>
         <.info_tooltip param="T20" />
@@ -153,7 +154,7 @@ defmodule AudioModelerWeb.IRFrequencyLive do
 
   defp eq_panel(assigns) do
     ~H"""
-    <div class="rounded-xl border border-base-300 bg-base-100 p-4">
+    <div class="rounded-xl border border-base-300 bg-base-100 p-3">
       <h3 class="text-sm font-semibold mb-1">Suggested EQ</h3>
       <p class="text-xs opacity-60 mb-4">{@eq.summary}</p>
 
@@ -207,7 +208,7 @@ defmodule AudioModelerWeb.IRFrequencyLive do
 
   defp heatmap(assigns) do
     ~H"""
-    <div class="rounded-xl border border-base-300 bg-base-100 p-4">
+    <div class="rounded-xl border border-base-300 bg-base-100 p-3">
       <h3 class="text-sm font-semibold mb-1">Time–Frequency Heatmap</h3>
       <p class="text-xs opacity-50 mb-4">
         How energy at each frequency decays over time (brighter = louder). Up to {@nyquist} Hz.

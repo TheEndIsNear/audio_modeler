@@ -6,10 +6,13 @@ defmodule AudioModeler.IR do
   this module. New samples can be fetched with the `mix ir.fetch_sample` task.
   """
 
+  alias AudioModeler.IR.Bands
+  alias AudioModeler.IR.EQ
+  alias AudioModeler.IR.Loader
   alias AudioModeler.IR.Profile
   alias AudioModeler.Store
-  alias Elixir.File
   alias AudioModeler.Warmer
+  alias Elixir.File
 
   defmodule IRFile do
     @moduledoc "A file entry in the impulse-response library."
@@ -88,9 +91,9 @@ defmodule AudioModeler.IR do
     if File.exists?(path) do
       AudioModeler.Telemetry.span([:audio_modeler, :ir, :eq_characterize], %{name: name}, fn ->
         Store.fetch_ok({:eq_summary_v2, name, Store.fingerprint(path)}, fn ->
-          with {:ok, ir} <- AudioModeler.IR.Loader.load(path) do
-            bands = AudioModeler.IR.Bands.analyze(ir)
-            {:ok, AudioModeler.IR.EQ.suggest(bands)}
+          with {:ok, ir} <- Loader.load(path) do
+            bands = Bands.analyze(ir)
+            {:ok, EQ.suggest(bands)}
           end
         end)
       end)
@@ -108,7 +111,7 @@ defmodule AudioModeler.IR do
   """
   @spec import_file(Path.t(), String.t()) :: {:ok, String.t()} | {:error, term()}
   def import_file(src_path, original_name) do
-    with {:ok, _ir} <- AudioModeler.IR.Loader.load(src_path) do
+    with {:ok, _ir} <- Loader.load(src_path) do
       name = available_name(original_name)
       dest = Path.join(dir(), name)
 

@@ -12,7 +12,11 @@ defmodule AudioModeler.DSPPropertiesTest do
 
   alias AudioModeler.Auralize
   alias AudioModeler.Biquad
-  alias AudioModeler.IR.{Decay, Loader, WavEncoder}
+  alias AudioModeler.IR.Decay
+  alias AudioModeler.IR.Loader
+  alias AudioModeler.IR.SignalMetrics
+  alias AudioModeler.IR.SpectrumMetrics
+  alias AudioModeler.IR.WavEncoder
 
   @fs 48_000
 
@@ -143,6 +147,150 @@ defmodule AudioModeler.DSPPropertiesTest do
         assert_in_delta a.gain_db, b.gain_db, 0.01
         assert_in_delta a.q, b.q, 0.01
       end)
+    end
+  end
+
+  property "SignalMetrics level values satisfy dBFS and clipping invariants" do
+    check all(
+            values <- list_of(float(min: -1.5, max: 1.5), min_length: 1, max_length: 512),
+            max_runs: 100
+          ) do
+      levels = values |> Nx.tensor(type: :f32) |> SignalMetrics.levels()
+
+      assert levels.rms_dbfs >= -96.0
+      assert levels.rms_dbfs <= 3.5219
+      assert levels.peak_dbfs >= -96.0
+      assert levels.peak_dbfs <= 3.5219
+      assert levels.true_peak_dbfs >= levels.peak_dbfs
+      assert levels.crest_db >= 0.0
+      assert levels.clipping_ratio >= 0.0
+      assert levels.clipping_ratio <= 1.0
+      assert levels.clipped_samples >= 0
+      assert levels.clipped_samples <= length(values)
+    end
+  end
+
+  property "SignalMetrics RMS never exceeds sample peak" do
+    check all(
+            values <- list_of(float(min: -1.0, max: 1.0), min_length: 1, max_length: 256),
+            max_runs: 100
+          ) do
+      levels = values |> Nx.tensor(type: :f32) |> SignalMetrics.levels()
+      assert levels.rms_dbfs <= levels.peak_dbfs + 1.0e-6
+    end
+  end
+
+  property "SignalMetrics stereo correlation and width stay bounded" do
+    check all(
+            left <- list_of(float(min: -1.0, max: 1.0), min_length: 1, max_length: 256),
+            right <- list_of(float(min: -1.0, max: 1.0), min_length: 1, max_length: 256),
+            max_runs: 100
+          ) do
+      size = min(length(left), length(right))
+      left_tensor = left |> Enum.take(size) |> Nx.tensor(type: :f32)
+      right_tensor = right |> Enum.take(size) |> Nx.tensor(type: :f32)
+
+      stereo = SignalMetrics.stereo(left_tensor, right_tensor)
+
+      assert stereo.phase_correlation >= -1.0
+      assert stereo.phase_correlation <= 1.0
+      assert stereo.width >= 0.0
+      assert stereo.width <= 4.0
+      assert stereo.mid_db >= -96.0
+      assert stereo.side_db >= -96.0
+    end
+  end
+
+  property "SignalMetrics identical channels are fully correlated with zero width" do
+    check all(
+            values <- list_of(float(min: -1.0, max: 1.0), min_length: 1, max_length: 256),
+            max_runs: 100
+          ) do
+      tensor = Nx.tensor(values, type: :f32)
+      stereo = SignalMetrics.stereo(tensor, tensor)
+
+      assert_in_delta stereo.phase_correlation, 1.0, 1.0e-6
+      assert_in_delta stereo.width, 0.0, 1.0e-6
+    end
+  end
+
+  property "SpectrumMetrics output stays within documented bounds" do
+    check all(
+            values <- list_of(float(min: -1.0, max: 1.0), min_length: 16, max_length: 1024),
+            max_runs: 60
+          ) do
+      spectrum = values |> Nx.tensor(type: :f32) |> SpectrumMetrics.analyze(@fs)
+
+      assert spectrum.centroid_hz >= 0.0
+      assert spectrum.centroid_hz <= @fs / 2
+      assert spectrum.flatness >= 0.0
+      assert spectrum.flatness <= 1.0
+      assert length(spectrum.resonance_peaks) <= 8
+
+      Enum.each(spectrum.resonance_peaks, fn {frequency, db} ->
+        assert frequency >= 0.0
+        assert frequency <= @fs / 2
+        assert db <= 0.0
+      end)
+    end
+  end
+
+  property "clarity metrics stay within valid definitions" do
+    check all(
+            values <- list_of(float(min: 0.0, max: 1.0), min_length: 8, max_length: 512),
+            max_runs: 80
+          ) do
+      clarity = values |> Nx.tensor(type: :f32) |> AudioModeler.IR.Metrics.clarity(@fs)
+
+      assert clarity.c50 >= -96.0
+      assert clarity.c80 >= -96.0
+      assert clarity.d50 >= 0.0
+      assert clarity.d50 <= 1.0
+      assert clarity.ts >= 0.0
+    end
+  end
+
+  property "spectrum centroid remains within the Nyquist range" do
+    check all(
+            frequency <- float(min: 50.0, max: 18_000.0),
+            max_runs: 60
+          ) do
+      count = 2048
+
+      sine =
+        Nx.iota({count}, type: :f32)
+        |> Nx.divide(@fs)
+        |> then(fn t -> Nx.sin(Nx.multiply(t, 2 * :math.pi() * frequency)) end)
+
+      spectrum = SpectrumMetrics.analyze(sine, @fs)
+
+      assert spectrum.centroid_hz >= 0.0
+      assert spectrum.centroid_hz <= @fs / 2
+      assert spectrum.flatness >= 0.0
+      assert spectrum.flatness <= 1.0
+      assert length(spectrum.resonance_peaks) <= 8
+    end
+  end
+
+  property "decay fits return bounded fit fields" do
+    check all(
+            seconds <- float(min: 0.1, max: 3.0),
+            max_runs: 50
+          ) do
+      count = 4000
+      slope_db_per_second = -60.0 / seconds
+      t = Nx.iota({count}, type: :f32) |> Nx.divide(@fs)
+
+      edc =
+        Nx.multiply(t, slope_db_per_second)
+        |> Nx.max(-80.0)
+
+      fit = Decay.fit(edc, @fs, 0.0, -35.0)
+
+      assert fit.r2 >= -1.0
+      assert fit.r2 <= 1.0
+      assert fit.span_db >= 0.0
+      assert is_boolean(fit.reliable?)
     end
   end
 

@@ -89,8 +89,8 @@ defmodule AudioModelerWeb do
       import AudioModelerWeb.IRComponents
 
       # Common modules used in templates
-      alias Phoenix.LiveView.JS
       alias AudioModelerWeb.Layouts
+      alias Phoenix.LiveView.JS
 
       # Routes generation with the ~p sigil
       unquote(verified_routes())

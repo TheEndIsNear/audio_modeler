@@ -54,6 +54,84 @@ mix phx.server          # or: iex -S mix phx.server
 
 Then visit [`localhost:4000`](http://localhost:4000).
 
+## Using the app
+
+You do not need to understand FFTs, impulse responses, or biquads to get started.
+The app has three main pages.
+
+### 1. Explore a room
+
+Open `/ir` to browse the available impulse responses.
+
+1. Select a room from the left-hand list.
+2. Press play on **Listen to the impulse response** to hear the room response.
+3. Read the overview cards for reverb time, clarity, and centre time.
+4. Upload a WAV impulse response with **Upload IR** if you have a room measurement.
+
+A long, gradual tail usually means a more reverberant room. A strong early peak
+followed by a short decay is generally a drier room.
+
+### 2. See the frequency analysis
+
+Open `/ir/frequency` or click **View frequency analysis & EQ suggestions**.
+
+- The octave-band chart shows which frequencies decay more slowly or carry more energy.
+- The EQ panel explains why particular frequency bands are suggested for reduction.
+- The spectrogram shows how frequency energy changes over time; brighter areas mean more energy.
+- The suggested HPF and LPF can be enabled or adjusted in the Auralize editor.
+
+For a first comparison, the suggested EQ is a useful starting point rather than a
+"correct" or fully mastered setting. Listen for boom, muddiness, harshness, and
+whether the room feels less exaggerated.
+
+### 3. Compare dry, room, and EQ sound
+
+Open `/ir/auralize`.
+
+1. Choose an impulse response.
+2. Choose **Click train**, **Drum groove**, or upload your own dry WAV source.
+3. Play **Dry**, **In Room**, and **In Room + EQ** separately.
+4. Use Loop if you want to compare the same phrase repeatedly.
+5. Adjust the parametric EQ bands in the graph or in the controls below it.
+6. Drag HPF/LPF markers horizontally in the graph, or use the switches and sliders.
+
+The **Live Frequency Spectrum** panel shows:
+
+- the unfiltered measured spectrum,
+- the filtered measured spectrum, and
+- the active EQ transfer response.
+
+Only the **In Room + EQ** player applies the EQ live. The Dry and In Room players
+remain unfiltered comparison references.
+
+### Live microphone mode
+
+Use **Live input** to feed microphone audio through the room and active EQ.
+
+1. Press **Start mic** and allow microphone access.
+2. Speak or play an instrument into the microphone.
+3. Adjust the EQ while listening.
+4. Press **Stop** to end live monitoring.
+
+For privacy and browser compatibility, use Chrome or another modern browser and
+serve the app over HTTPS when using it outside localhost.
+
+## Screenshots
+
+Screenshots will be stored in `docs/screenshots` and embedded below.
+
+- `docs/screenshots/room-overview.png` — IR selection, playback, and decay metrics
+- `docs/screenshots/frequency-analysis.png` — octave bands, EQ suggestions, and spectrogram
+- `docs/screenshots/auralize-eq.png` — source selection, EQ graph, filters, and live spectrum
+- `docs/screenshots/live-mic.png` — live microphone auralization controls
+
+<!--
+<img src="docs/screenshots/room-overview.png" alt="Room overview page" width="900">
+<img src="docs/screenshots/frequency-analysis.png" alt="Frequency analysis page" width="900">
+<img src="docs/screenshots/auralize-eq.png" alt="Auralize EQ page" width="900">
+<img src="docs/screenshots/live-mic.png" alt="Live microphone page" width="900">
+-->
+
 ## Pages
 
 | Route            | What it does                                                        |

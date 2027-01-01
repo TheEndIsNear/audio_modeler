@@ -32,9 +32,9 @@ defmodule AudioModeler.IR.Loader do
   """
   @spec load(Path.t()) :: {:ok, t()} | {:error, term()}
   def load(path) do
-    with {:ok, binary} <- File.read(path),
-         {:ok, parsed} <- parse(binary) do
-      {:ok, parsed}
+    case File.read(path) do
+      {:ok, binary} -> parse(binary)
+      {:error, reason} -> {:error, reason}
     end
   end
 

@@ -221,8 +221,14 @@ defmodule AudioModeler.Auralize do
 
     Store.fetch({:suggested_bands_v1, file, Store.fingerprint(path)}, fn ->
       case Loader.load(path) do
-        {:ok, ir} -> ir |> Bands.analyze() |> EQ.suggest() |> then(& &1.bands)
-        {:error, _} -> []
+        {:ok, ir} ->
+          h = Loader.mono(ir)
+          bands = Bands.analyze(h, ir.sample_rate)
+          spectrum = AudioModeler.IR.SpectrumMetrics.analyze(h, ir.sample_rate)
+          EQ.suggest(bands, spectrum.resonance_peaks).bands
+
+        {:error, _} ->
+          []
       end
     end)
   end

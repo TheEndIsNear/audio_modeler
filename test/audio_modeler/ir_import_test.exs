@@ -2,7 +2,8 @@ defmodule AudioModeler.IRImportTest do
   use ExUnit.Case, async: false
 
   alias AudioModeler.IR
-  alias AudioModeler.IR.{Loader, WavEncoder}
+  alias AudioModeler.IR.Loader
+  alias AudioModeler.IR.WavEncoder
 
   setup do
     # A short, valid mono WAV to stand in for an uploaded IR.

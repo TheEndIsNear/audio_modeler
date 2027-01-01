@@ -24,7 +24,7 @@ defmodule AudioModeler.IRStructTest do
 
   test "EQ suggestion is a struct containing filter structs" do
     hpf = %AudioModeler.Filter.Cut{on: true, freq: 80.0}
-    lpf = %AudioModeler.Filter.Cut{on: true, freq: 16000.0}
+    lpf = %AudioModeler.Filter.Cut{on: true, freq: 16_000.0}
 
     suggestion = %Suggestion{bands: [], hpf: hpf, lpf: lpf, summary: "Test"}
 
@@ -42,7 +42,7 @@ defmodule AudioModeler.IRStructTest do
       eq: %Suggestion{
         bands: [],
         hpf: %AudioModeler.Filter.Cut{on: false, freq: 80.0},
-        lpf: %AudioModeler.Filter.Cut{on: false, freq: 16000.0},
+        lpf: %AudioModeler.Filter.Cut{on: false, freq: 16_000.0},
         summary: "Test"
       },
       spectrogram: %Result{cells: [], freqs: [], times: [], rows: 0, cols: 0}

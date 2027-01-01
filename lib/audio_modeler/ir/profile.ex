@@ -10,9 +10,14 @@ defmodule AudioModeler.IR.Profile do
   alias AudioModeler.IR.Bands
   alias AudioModeler.IR.Decay
   alias AudioModeler.IR.EQ
+  alias AudioModeler.IR.Levels
   alias AudioModeler.IR.Loader
   alias AudioModeler.IR.Metrics
+  alias AudioModeler.IR.SignalMetrics
   alias AudioModeler.IR.Spectrogram
+  alias AudioModeler.IR.SpectrumMetrics
+  alias AudioModeler.IR.SpectrumSummary
+  alias AudioModeler.IR.StereoMetrics
 
   defmodule FrequencyAnalysis do
     @moduledoc "A frequency-domain IR analysis result."
@@ -52,12 +57,30 @@ defmodule AudioModeler.IR.Profile do
     :duration_ms,
     :reverb,
     :clarity,
+    :levels,
+    :stereo,
+    :spectrum,
     :waveform,
     :edc,
     :interpretation
   ]
 
-  @type t :: %__MODULE__{}
+  @type t :: %__MODULE__{
+          name: String.t(),
+          path: Path.t(),
+          sample_rate: pos_integer(),
+          channels: pos_integer(),
+          bits_per_sample: pos_integer(),
+          duration_ms: float(),
+          reverb: Decay.Times.t(),
+          clarity: Metrics.Clarity.t(),
+          levels: Levels.t(),
+          stereo: StereoMetrics.t(),
+          spectrum: SpectrumSummary.t(),
+          waveform: [Point.t()],
+          edc: [Point.t()],
+          interpretation: [String.t()] | nil
+        }
 
   @display_points 480
 
@@ -70,7 +93,20 @@ defmodule AudioModeler.IR.Profile do
       h = Loader.mono(ir)
       reverb = Decay.reverberation_times(h, ir.sample_rate)
       clarity = Metrics.clarity(h, ir.sample_rate)
+      levels = SignalMetrics.levels(h)
+      spectrum = SpectrumMetrics.analyze(h, ir.sample_rate)
       edc = Decay.edc_db(h)
+
+      stereo =
+        case ir.channels do
+          2 ->
+            left = ir.samples[0]
+            right = ir.samples[1]
+            SignalMetrics.stereo(left, right)
+
+          _ ->
+            SignalMetrics.stereo(h, h)
+        end
 
       profile = %__MODULE__{
         name: Path.basename(path),
@@ -81,6 +117,9 @@ defmodule AudioModeler.IR.Profile do
         duration_ms: ir.duration_ms,
         reverb: reverb,
         clarity: clarity,
+        levels: levels,
+        stereo: stereo,
+        spectrum: spectrum,
         waveform: downsample(h, ir.sample_rate),
         edc: downsample(edc, ir.sample_rate, absolute: true),
         interpretation: interpret(reverb, clarity)
@@ -101,6 +140,7 @@ defmodule AudioModeler.IR.Profile do
     with {:ok, ir} <- Loader.load(path) do
       h = Loader.mono(ir)
       bands = Bands.analyze(h, ir.sample_rate)
+      spectrum = SpectrumMetrics.analyze(h, ir.sample_rate)
 
       {:ok,
        %FrequencyAnalysis{
@@ -108,7 +148,7 @@ defmodule AudioModeler.IR.Profile do
          sample_rate: ir.sample_rate,
          nyquist: div(ir.sample_rate, 2),
          bands: bands,
-         eq: EQ.suggest(bands),
+         eq: EQ.suggest(bands, spectrum.resonance_peaks),
          spectrogram: Spectrogram.compute(h, ir.sample_rate)
        }}
     end

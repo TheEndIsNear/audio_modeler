@@ -10,6 +10,8 @@ defmodule AudioModeler.IR.Spectrogram do
   matrix is transferred back to Elixir.
   """
 
+  alias AudioModeler.IR.Loader
+
   import Nx.Defn
 
   @frame 256
@@ -85,9 +87,9 @@ defmodule AudioModeler.IR.Spectrogram do
   end
 
   @doc "Spectrogram computed directly from a loaded IR (mono mix)."
-  @spec compute(AudioModeler.IR.Loader.t()) :: Result.t()
-  def compute(%AudioModeler.IR.Loader{} = ir) do
-    compute(AudioModeler.IR.Loader.mono(ir), ir.sample_rate)
+  @spec compute(Loader.t()) :: Result.t()
+  def compute(%Loader{} = ir) do
+    compute(Loader.mono(ir), ir.sample_rate)
   end
 
   # Gather frames, window, FFT, magnitude -> dB; returns {@freq_rows, frames}

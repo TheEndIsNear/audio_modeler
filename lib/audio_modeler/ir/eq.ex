@@ -45,15 +45,22 @@ defmodule AudioModeler.IR.EQ do
       otherwise it stays off (but available) so the air isn't needlessly dulled
     * `:summary` – one-line overview of the room's tonal tendency
   """
-  @spec suggest([AudioModeler.IR.Bands.Band.t()]) :: Suggestion.t()
-  def suggest(bands) when is_list(bands) do
+  @spec suggest([AudioModeler.IR.Bands.Band.t()], [{float(), float()}]) :: Suggestion.t()
+  def suggest(bands, resonance_peaks) when is_list(bands) and is_list(resonance_peaks) do
     rts = bands |> Enum.map(& &1.rt60) |> Enum.reject(&is_nil/1)
     avg_rt = if rts == [], do: nil, else: Enum.sum(rts) / length(rts)
 
-    suggestions =
+    octave_suggestions =
       bands
       |> Enum.map(&evaluate(&1, avg_rt))
       |> Enum.reject(&is_nil/1)
+
+    resonance_suggestions = resonance_suggestions(resonance_peaks)
+
+    suggestions =
+      (octave_suggestions ++ resonance_suggestions)
+      |> Enum.uniq_by(&(round(&1.center / 5) * 5))
+      |> Enum.sort_by(& &1.center)
 
     %Suggestion{
       bands: suggestions,
@@ -63,9 +70,38 @@ defmodule AudioModeler.IR.EQ do
     }
   end
 
+  @spec suggest([AudioModeler.IR.Bands.Band.t()]) :: Suggestion.t()
+  def suggest(bands) when is_list(bands), do: suggest(bands, [])
+
   # A gentle high-pass always helps by clearing the sub-audible rumble and DC
   # that convolution leaves below the lowest meaningful octave. It opens higher
   # when the low end rings long, to tighten boom.
+  defp resonance_suggestions(peaks) do
+    peaks
+    |> Enum.filter(fn {frequency, db} ->
+      frequency >= 20.0 and frequency <= 20_000.0 and db >= -12.0
+    end)
+    |> Enum.sort_by(fn {_frequency, db} -> db end, :desc)
+    |> Enum.take(6)
+    |> Enum.map(fn {frequency, db} ->
+      gain =
+        cond do
+          db >= -3.0 -> -6.0
+          db >= -6.0 -> -4.0
+          db >= -12.0 -> -2.5
+          true -> -2.0
+        end
+
+      %AudioModeler.Filter.Band{
+        center: round(frequency),
+        gain_db: gain,
+        q: 8.0,
+        reason:
+          "Narrow resonant peak near #{round(frequency)} Hz (#{fmt(db)} dB below the spectrum peak)."
+      }
+    end)
+  end
+
   defp suggest_hpf(bands, avg_rt) do
     freq =
       case low_ratio(bands, avg_rt) do

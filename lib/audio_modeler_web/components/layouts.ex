@@ -47,7 +47,7 @@ defmodule AudioModelerWeb.Layouts do
       </div>
     </header>
 
-    <main class="px-4 py-20 sm:px-6 lg:px-8">
+    <main class="px-4 py-5 sm:px-6 lg:px-8 lg:py-6">
       <div class="mx-auto max-w-7xl space-y-4">
         {render_slot(@inner_block)}
       </div>

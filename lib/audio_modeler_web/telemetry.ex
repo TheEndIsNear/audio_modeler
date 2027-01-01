@@ -45,6 +45,11 @@ defmodule AudioModelerWeb.Telemetry do
       ),
       sum("phoenix.socket_drain.count"),
 
+      # UI interactions
+      counter("audio_modeler.ui.interaction.count",
+        tags: [:page, :action, :element]
+      ),
+
       # IR characterization
       summary("audio_modeler.ir.characterize.stop.duration",
         tags: [:name],
